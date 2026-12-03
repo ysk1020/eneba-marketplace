@@ -144,3 +144,151 @@ Going forward I'll keep appending new turns to this file at natural checkpoints 
 Created `docs/data-model.md` (table-by-table: columns, relationships, short "why" for each — `products`, `sellers`, `offers`, `product_keys`, `banners`, `users`, `orders`, `order_items` — plus a note on the two deliberate non-tables, cart and best-sellers, and a mermaid ER diagram) and `docs/plan.md` (the phase 0–8 build-order table, methodology notes, and a "definition of done" per deep-dive area, both carried over from the Turn 5 proposal). Appended this turn to the log.
 
 ---
+
+## Turn 7
+
+**User:**
+
+> i wanna understand the skeloton it says go modul,e and router, and vite scaffold, postgres schema and deployment: as i already created vite for frontend, yet i don't know what and how to create for the go backend - so list me needed basics of go for backend to me too look at up
+
+**Assistant (summary):**
+
+Checked the machine: Go was not installed yet; the frontend Vite + React + TS scaffold already existed; `backend/` was empty. Explained what the Phase 0 backend skeleton actually is: install Go, `go mod init` creates `go.mod` (Go's package.json), and since Go 1.22 the standard library router (`net/http.ServeMux`) matches method + path patterns like `GET /products/{id}`, so a ~15-line `main.go` with a `/health` route is the whole skeleton. Schema = plain `.sql` files run with psql. Render builds Go modules automatically.
+
+Listed the Go basics to look up, in the order they'll be needed:
+- Language: packages/imports, `:=` vs `var`, structs, pointers (enough for `&x` in JSON decoding and row scanning), slices and maps, the `error` type and `if err != nil`, `defer`, interfaces (enough to recognize `http.Handler`). Source: the official Tour of Go.
+- Standard library: `net/http` (ServeMux, handlers, middleware), `encoding/json` (struct tags), `context` (passing the logged-in user from middleware to handlers), `database/sql`, `os` (env vars), `log`/`log/slog`.
+- Libraries: `jackc/pgx/v5` (Postgres driver + pool), `golang.org/x/crypto/bcrypt`, `golang-jwt/jwt/v5` (don't hand-roll JWT).
+- Commands: `go run .`, `go build`, `go mod tidy`, `go test ./...`, `go fmt ./...`.
+
+---
+
+## Turn 8
+
+**User:**
+
+> does the homework state to have two different repos for the backend and for frontend and databases?
+
+**Assistant:**
+
+No — the spec only says "GitHub link(s) to the project". The "(s)" allows one repo or several; it doesn't require separation. A database isn't code, so it never needs its own repo. The current setup (one repo with `frontend/` and `backend/`) already satisfies it and is simpler to manage solo over 7 days. Recommended keeping it.
+
+---
+
+## Turn 9
+
+**User:**
+
+> so i can do monolith style or have two or three several repos for each part?
+
+**Assistant (summary):**
+
+Yes, both are allowed. Compared them: deploy config (Render and Vercel both deploy from a subfolder, so no problem either way), git history (one timeline vs. a story split across repos), shared API types (easier in one repo), and effort (split repos add overhead with no benefit at this scale). Recommended one monorepo with `frontend/`, `backend/`, `docs/`.
+
+---
+
+## Turn 10
+
+**User:**
+
+> i see, then show me golang backend file sturctures, and as u said there is no cli or framework, like django?
+
+**Assistant (summary):**
+
+Confirmed Go has no Django. Mapped Django's parts to Go: routing → Gin/Echo/Chi exist but we use stdlib `net/http`; ORM → GORM exists but we use plain SQL through pgx; migrations → plain `.sql` files; auth → bcrypt + golang-jwt; `manage.py startproject` → nothing, you create folders yourself. Noted that Django-style Go frameworks (Buffalo, Beego) exist but are rarely used.
+
+Proposed structure:
+
+```
+backend/
+├── go.mod / go.sum
+├── cmd/api/main.go          # entry point
+├── internal/
+│   ├── config/              # env vars
+│   ├── db/                  # Postgres pool
+│   ├── httpx/               # router.go, middleware.go, respond.go
+│   ├── auth/  products/  search/  homepage/  orders/
+├── migrations/              # 0001_init.sql, 0002_search.sql
+└── seed/seed.sql
+```
+
+Each feature folder holds `model.go` (structs), `store.go` (SQL, the only file touching the DB) and `handler.go` (HTTP). Why: `cmd/` is the Go convention for runnable programs; `internal/` is enforced by the compiler as private to the module; folders by feature (not by layer) so each deep dive lives in one place; one router file so the whole API is visible at once; CORS middleware is required because Vercel and Render are different domains. Noted that "golang-standards/project-layout" is not official and is oversized for this project.
+
+---
+
+## Turn 11
+
+**User:**
+
+> ok i think for me for my level of knowledg of using flat go without will be better, even it is not corporate or big company alike, yet it is good practice to understand and strengthen backend principles with simple tools before diving into the frameworks. and to use monorepo style for this app
+
+**Assistant:**
+
+Recorded both decisions in `docs/logs/decision.md`: a "no framework" point under Backend (plain net/http, plain SQL through pgx, plain .sql migrations; only pgx, bcrypt and golang-jwt as libraries; reason: learn backend basics directly before relying on frameworks that hide them) and a new "Repo: monorepo" section. Noted that Go 1.27.4 is now installed, but `backend/go.mod` and `backend/go.sum` are empty files, which Go rejects; and a stray `c` line in `.gitignore`.
+
+---
+
+## Turn 12
+
+**User:**
+
+> what files are need to add for backend?
+
+**Assistant (summary):**
+
+Listed the backend files by phase in the `cmd/` + `internal/` layout. Phase 0: `go.mod`, `cmd/api/main.go`, `internal/config/config.go`, `internal/httpx/router.go`, `middleware.go` (CORS), `respond.go`, `.env.example`. Phase 1: `internal/db/db.go`, `migrations/0001_init.sql`, `seed/seed.sql`. Phases 2–6: one folder per feature (auth, products, homepage, search, orders), each with `model.go`, `store.go`, `handler.go`. Not needed: a hand-written `go.sum`, a Dockerfile (Render builds Go without one), a Makefile. (The user interrupted this answer.)
+
+---
+
+## Turn 13
+
+**User:** (pasted a flatter layout)
+
+```
+backend/
+  main.go  routes.go  middleware.go  respond.go  models.go
+  products.go  search.go  homepage.go  auth.go  orders.go  orders_test.go
+  migrations/
+```
+
+**Assistant (summary):**
+
+Agreed the flat layout works and fits the plain-Go decision better than `cmd/` + `internal/`: all files are `package main` in one folder, so they see each other's functions directly, with no imports between your own folders and no capitalized exported names. Mapped each flat file to the earlier folder it replaces. Suggested adding `migrations/0001_init.sql`, a `seed.sql`, and `.env.example`. Phase 0 needs only `go.mod`, `main.go`, `routes.go`, `middleware.go`, `respond.go`, `.env.example`.
+
+---
+
+## Turn 14
+
+**User:**
+
+> add these files
+
+**Assistant (summary):**
+
+Replaced the empty `go.mod`/`go.sum` with `go mod init github.com/ysk1020/eneba-marketplace/backend` (module path from the git remote). Wrote working code in `main.go` (env vars, middleware chain, `http.Server` with a header timeout), `routes.go` (`GET /health`), `respond.go` (`writeJSON`, `writeError`), `middleware.go` (`withLogging`, `withCORS` with OPTIONS preflight handling) and `.env.example`. Created the remaining files as placeholders (`package main` + a one-line note of their phase), because Go won't build a `.go` file without a package line, plus `migrations/.gitkeep`. `gofmt`, `go vet` and `go build` passed. The user stopped the next step (running the server and calling `/health` with curl).
+
+---
+
+## Turn 15
+
+**User:**
+
+> ok i see u created files and added the code inside, let conclude here what was done here?
+
+**Assistant (summary):**
+
+Summarized the skeleton: a table of every file with its status (working / done / placeholder) and contents; what was checked (gofmt, vet, build); what wasn't (the server hasn't been run, nothing committed, decision.md doesn't mention the flat layout, chat log stopped at Turn 11). Next: deploy `/health` to Render and call it from the frontend.
+
+---
+
+## Turn 16
+
+**User:**
+
+> lets log files for the backend to track what was added, connection and etc.
+
+**Assistant:**
+
+Created `docs/logs/backend-log.md`. Its "Current state" section lists each file and its status, the endpoints, how a request flows through the code (`http.Server` → `withCORS` → `withLogging` → `ServeMux` → handler → `writeJSON`), env vars, connections (frontend, Postgres, Render) and dependencies, and how to run the server. Its "Changes" section has dated entries, starting with the Phase 0 skeleton. Brought this chat log up to date (Turns 12–16).
+
+---

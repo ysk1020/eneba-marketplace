@@ -36,6 +36,11 @@ Backend: Go, REST
 - The standard library (net/http) covers most of what a REST API needs, so few dependencies.
 - REST over GraphQL: simpler to build and debug in a short time, and my data needs
   (list, filter, get by id, create order) fit REST well.
+- No framework (no Gin, Echo or GORM): plain net/http for routing, plain SQL through pgx,
+  plain .sql migration files. Go has no Django-style all-in-one framework anyway, and at my
+  level I'd rather learn the backend basics (routing, middleware, JSON, SQL, transactions)
+  directly with simple tools before relying on frameworks that hide them. The only libraries
+  are pgx (Postgres driver), bcrypt (password hashing) and golang-jwt (sessions).
 
 Database: PostgreSQL
 
@@ -51,6 +56,14 @@ Deploy:
 - Frontend: Vercel (free, built for static React apps)
 - Backend: Render (supports Go natively)
 - Database: Neon (free Postgres that doesn't expire, unlike Render's free DB)
+
+Repo: one monorepo (`frontend/`, `backend/`, `docs/`)
+
+- The assignment asks for "GitHub link(s)", so one repo or several are both allowed.
+- I'm working alone for 7 days: one repo means one git history that shows the whole
+  project, and no keeping several repos in sync.
+- Render and Vercel can each deploy from a subfolder of the same repo.
+- The database doesn't need a repo; its schema lives in `backend/migrations/`.
 
 # Scope
 
