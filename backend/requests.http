@@ -1,0 +1,50 @@
+# Example API calls. In VS Code, install the "REST Client" extension and click
+# "Send Request" above any request. Start the server first (see docs/logs/backend-log.md).
+# For production, swap baseUrl for the Render URL.
+
+@baseUrl = http://localhost:8080
+
+### Health
+GET {{baseUrl}}/health
+
+### Store: first page, default sort (newest)
+GET {{baseUrl}}/products
+
+### Store: small page, cheapest first
+GET {{baseUrl}}/products?sort=price_asc&page_size=3
+
+### Store: most expensive first
+GET {{baseUrl}}/products?sort=price_desc&page_size=3
+
+### Store: platform and region are repeatable (Steam OR Xbox, and EU)
+GET {{baseUrl}}/products?platform=steam&platform=xbox&region=eu
+
+### Store: price range in euros, cheapest first
+GET {{baseUrl}}/products?min_price=10&max_price=20&sort=price_asc
+
+### Store: name contains "cyber". Cyberpunk on Steam shows 3204: its cheapest seller is sold out.
+GET {{baseUrl}}/products?q=cyber&sort=price_asc
+
+### Store: page 2
+GET {{baseUrl}}/products?page=2&page_size=10
+
+### Store: page past the end -> empty items, total still correct
+GET {{baseUrl}}/products?page=99
+
+### Store: a literal % is not a wildcard -> 0 items
+GET {{baseUrl}}/products?q=%25
+
+### 400: unknown platform
+GET {{baseUrl}}/products?platform=nintendo
+
+### 400: unknown sort (user text never reaches ORDER BY)
+GET {{baseUrl}}/products?sort=name
+
+### 400: min greater than max
+GET {{baseUrl}}/products?min_price=30&max_price=10
+
+### 400: not an amount
+GET {{baseUrl}}/products?min_price=1e3
+
+### 400: page_size over the limit
+GET {{baseUrl}}/products?page_size=500

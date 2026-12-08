@@ -19,8 +19,9 @@ package and call each other's functions directly, with no imports between them.
 | `middleware.go` | working | `withCORS`, `withLogging` |
 | `respond.go` | working | `writeJSON`, `writeError` |
 | `.env.example` | done | Env vars with dummy values |
-| `models.go` | placeholder | Phase 1–2: structs |
-| `products.go` | placeholder | Phase 2, 6: catalog + product page |
+| `models.go` | working | `ProductCard`, `ProductList` (more structs added per phase) |
+| `products.go` | working (list) | `GET /products`: filters, sort, pagination. Product page comes in Phase 6 |
+| `requests.http` | working | Example calls for VS Code's REST Client extension |
 | `homepage.go` | placeholder | Phase 2: homepage blocks |
 | `auth.go` | placeholder | Phase 2: signup, login, JWT |
 | `search.go` | placeholder | Phase 4: pg_trgm search |
@@ -35,6 +36,7 @@ package and call each other's functions directly, with no imports between them.
 | Method | Path | Auth | Handler | Returns |
 |---|---|---|---|---|
 | GET | `/health` | no | `app.handleHealth` (routes.go) | 200 `{"status":"ok","database":"ok"}`, or 503 `{"status":"error","database":"unreachable"}` |
+| GET | `/products` | no | `app.handleListProducts` (products.go) | 200 `ProductList` (items, page, page_size, total, total_pages); 400 `{"error":…}` on bad input |
 
 ### How a request flows
 
@@ -444,3 +446,63 @@ compares that string exactly with the page's origin (scheme + host + port). If t
   curl.exe -i https://<render-name>.onrender.com/health
   ```
   Then compare the `Access-Control-Allow-Origin` line with the Vercel URL.
+
+### 2026-12-09 — Phase 2: GET /products (store catalog)
+
+Approach agreed before coding (choices confirmed: integer cents, sold-out products last with
+no price, repeatable `platform`/`region`).
+
+**Query parameters**
+
+| Param | Example | Rule |
+|---|---|---|
+| `platform` | `?platform=steam&platform=xbox` | repeatable; must be steam/xbox/psn/epic |
+| `region` | `?region=eu` | repeatable; must be eu/us/global |
+| `min_price`, `max_price` | `?min_price=10&max_price=19.99` | euros, up to 2 decimals; min ≤ max |
+| `q` | `?q=cyber` | name contains (case-insensitive); max 100 chars |
+| `sort` | `?sort=price_asc` | `newest` (default), `price_asc`, `price_desc` |
+| `page`, `page_size` | `?page=2&page_size=10` | page ≥ 1; page_size 1–48, default 24 |
+
+Anything invalid → 400 `{"error": "..."}`. Unknown parameters are ignored.
+
+**How it works**
+- **Optional filters.** `parseProductQuery` collects fixed SQL conditions written in the code and
+  a separate list of values. `add("p.platform = ANY($%d)", platforms)` appends the value and
+  numbers its placeholder. User text never becomes SQL: a
+  `q='; DROP TABLE products;--` request is just a search with 0 results.
+- **One price per product.** A `LEFT JOIN LATERAL` subquery runs once per product and picks its
+  cheapest offer that still has an unsold key (`best`). `count(*) OVER ()` counts all in-stock
+  offers before `LIMIT 1`. `LEFT` keeps products where every offer is sold out, with a `NULL`
+  price.
+  - Example: Cyberpunk 2077 (Steam) shows 3204 (NordicKeys €32.04), not GameDrop's sold-out
+    €29.99.
+  - Price filters compare `best.price * 100` with the requested cents, so they match what the
+    card shows.
+- **Sort.** `ORDER BY` can't use placeholders, so a whitelist map turns `sort` into fixed SQL.
+  Every option ends with `p.id`, so the order is unique and pages don't overlap. That matters
+  because the seed gave all products the same `created_at`. `NULLS LAST` puts sold-out products
+  at the end.
+- **Pagination.** `LIMIT`/`OFFSET`, with the values passed as placeholders. The total comes from
+  a separate `count(*)` over the same `FROM` + `WHERE`, so a page past the end still reports
+  the right total. Offset was chosen over keyset because the store has numbered pages, a
+  "page N of M" total and only 40 products.
+- **`q` (Phase 2 version).** `ILIKE '%…%'` with `\`, `%` and `_` escaped, so `?q=%25` (a literal
+  `%`) matches nothing instead of everything. Typo tolerance comes in Phase 4.
+- **JSON.** Money is integer cents (`price_cents`, `compare_at_price_cents`); `null` means no
+  seller has stock. `items` is always an array (`[]`, never `null`). `description` isn't in the
+  list; it belongs to the product page.
+
+**Checked** (server run locally against Neon, every request in `requests.http`):
+- No filters: total 40, 2 pages of 24.
+- `page=2&page_size=10`: ids 30→21, no overlap with page 1.
+- `page=99`: `items: []`, total still 40.
+- `platform=steam&platform=xbox&region=eu`: 5 products, all steam/xbox and eu.
+- `min_price=10&max_price=20&sort=price_asc`: 9 products, prices ascending, all between 1000
+  and 2000.
+- `price_desc`: 5524 first, 724 last.
+- `q=cyber`: the 3 Cyberpunk products. Steam is at 3204 with `offer_count` 2.
+- All 400 cases return the expected message: unknown platform, unknown sort, min > max,
+  `1e3`, `page_size=500`.
+- Not covered by real data: `NULLS LAST` for a fully sold-out product. No such product exists
+  in the seed.
+- `gofmt`, `go vet` and `go build` pass.
