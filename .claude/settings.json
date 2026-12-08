@@ -3,7 +3,17 @@
     "allow": [
       "PowerShell(go version)",
       "Bash(ls -la \"/c/Users/yussu/.claude/projects/c--Users-yussu-Desktop-eneba-marketplace/\" 2>&1 | head -20)",
-      "Read(//c/Users/yussu/.claude/projects/c--Users-yussu-Desktop-eneba-marketplace//**)"
+      "Read(//c/Users/yussu/.claude/projects/c--Users-yussu-Desktop-eneba-marketplace//**)",
+      "PowerShell(go env GOPATH)",
+      "PowerShell(go mod tidy; if \\($?\\) { gofmt -l . }; if \\($?\\) { go vet ./... }; if \\($?\\) { go build -o $env:TEMP\\\\eneba-api-check.exe . ; \"build ok\" })",
+      "PowerShell(psql -w -U postgres -h localhost -c \"select current_user, version\\(\\);\")",
+      "PowerShell(git -C .. check-ignore -v backend/.env frontend/.env)",
+      "PowerShell(git -C .. status --short)",
+      "WebFetch(domain:neon.com)",
+      "PowerShell(neon --version)",
+      "PowerShell(npm i -g neon@latest)",
+      "PowerShell(neon login)",
+      "PowerShell(git -C .. status --short; \"--- unpushed commits:\"; git -C .. log --oneline origin/main..HEAD 2>$null; \"--- branch:\"; git -C .. branch --show-current)"
     ]
   }
 }

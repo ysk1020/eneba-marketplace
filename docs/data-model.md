@@ -11,6 +11,7 @@ Each table exists because a specific step in that journey needs it — see [plan
 | --------------- | -------------------------------- | ----- |
 | id              | PK                               |       |
 | name            | text                             |       |
+| description     | text                             | shown on the product page |
 | slug            | text, unique                     |       |
 | platform        | enum (steam, xbox, psn, epic, …) |       |
 | region          | enum (eu, us, global, …)         |       |
@@ -54,11 +55,12 @@ Each table exists because a specific step in that journey needs it — see [plan
 | id            | PK                            |                                  |
 | offer_id      | FK → offers.id                |                                  |
 | key_code      | text                          | the secret e.g. `XXXX-YYYY-ZZZZ` |
-| order_item_id | FK → order_items.id, nullable | null = unsold                    |
+| order_item_id | FK → order_items.id, nullable, unique | null = unsold            |
 | created_at    | timestamp                     |                                  |
 
 **Relationships:** belongs to `offers`; optionally claimed by one `order_items` row.
 **Why:** every unit of stock is a row, not a counter. Stock available = `count(*) where order_item_id is null`. Claiming a key is one `UPDATE … WHERE order_item_id IS NULL` inside the checkout transaction, so two buyers physically cannot be assigned the same key — this is the core of the "checkout/key fulfillment" deep dive.
+**This is the only place the item ↔ key link is stored.** It lives here, not on `order_items`, because claiming happens on the key row and its `NULL` already means "unsold". `UNIQUE` stops one item from holding two keys. Storing the link on both sides would let the two copies disagree, and would make the two tables reference each other in a circle.
 
 ### `banners`
 
@@ -108,11 +110,11 @@ Each table exists because a specific step in that journey needs it — see [plan
 | order_id          | FK → orders.id                               |                       |
 | offer_id          | FK → offers.id                               |                       |
 | price_at_purchase | numeric                                      | copied, not read live |
-| product_key_id    | FK → product_keys.id, nullable until claimed |                       |
 | created_at        | timestamp                                    |                       |
 
-**Relationships:** belongs to `orders`, belongs to `offers`; has one `product_keys` row once claimed.
+**Relationships:** belongs to `orders`, belongs to `offers`; has one `product_keys` row once claimed (found via `product_keys.order_item_id`).
 **Why:** price is copied at purchase time so order history stays accurate even if the seller's live price later changes — this also forces checkout to re-validate against the _current_ offer price rather than trusting a stale client-side cart.
+**One row per key bought, no `quantity` column.** Buying 3 copies of an offer creates 3 rows, each with its own key and price. The schema can't force every *paid* item to have a key; the checkout transaction guarantees it by rolling back when no unsold key can be claimed.
 
 ## Deliberately not a table
 

@@ -13,8 +13,9 @@ package and call each other's functions directly, with no imports between them.
 | File | Status | Holds |
 |---|---|---|
 | `go.mod` | done | Module `github.com/ysk1020/eneba-marketplace/backend`, Go 1.27.4 |
-| `main.go` | working | Reads env vars, builds the middleware chain, starts the HTTP server |
-| `routes.go` | working | Every route, plus `handleHealth` |
+| `main.go` | working | Reads env vars, opens the DB pool, defines `app`, builds the middleware chain, starts the HTTP server |
+| `db.go` | working | `openDB`: creates the pgx pool and pings it |
+| `routes.go` | working | Every route, plus `handleHealth` (pings the DB) |
 | `middleware.go` | working | `withCORS`, `withLogging` |
 | `respond.go` | working | `writeJSON`, `writeError` |
 | `.env.example` | done | Env vars with dummy values |
@@ -25,13 +26,15 @@ package and call each other's functions directly, with no imports between them.
 | `search.go` | placeholder | Phase 4: pg_trgm search |
 | `orders.go` | placeholder | Phase 5: checkout + order history |
 | `orders_test.go` | placeholder | Phase 5: concurrent checkout test |
-| `migrations/` | empty | Phase 1: SQL schema |
+| `migrations/0001_init.sql` | applied on Neon | All 8 tables from data-model.md |
+| `migrations/0002_search.sql` | applied on Neon | `pg_trgm` extension + trigram index on `products.name` |
+| `seed/seed.sql` | applied on Neon | 40 products, 4 sellers, 2–4 offers each, 5 keys per offer, 3 banners, 12 past paid orders |
 
 ### Endpoints
 
 | Method | Path | Auth | Handler | Returns |
 |---|---|---|---|---|
-| GET | `/health` | no | `handleHealth` (routes.go) | `{"status":"ok"}` |
+| GET | `/health` | no | `app.handleHealth` (routes.go) | 200 `{"status":"ok","database":"ok"}`, or 503 `{"status":"error","database":"unreachable"}` |
 
 ### How a request flows
 
@@ -54,29 +57,114 @@ reaches the router, which would otherwise reply 405 because routes are registere
 |---|---|---|---|
 | `PORT` | `8080` | main.go (Render sets this itself) | Phase 0 |
 | `FRONTEND_ORIGIN` | `http://localhost:5173` | withCORS (set to the Vercel URL in production) | Phase 0 |
-| `DATABASE_URL` | — | not used yet | Phase 1 |
+| `DATABASE_URL` | — (required, server exits without it) | main.go → `openDB` | Phase 1 |
 | `JWT_SECRET` | — | not used yet | Phase 2 |
 
 ### Connections
 
 | To | Status |
 |---|---|
-| Frontend (Vite dev server / Vercel) | CORS allows `FRONTEND_ORIGIN`; not yet called from the frontend |
-| Postgres (local / Neon) | not connected yet (Phase 1, via pgx pool) |
+| Frontend (Vite dev server / Vercel) | `frontend/src/App.tsx` calls `GET /health` using `VITE_API_URL` (from `frontend/.env`); CORS allows `FRONTEND_ORIGIN`. Not yet tested in a browser |
+| Postgres (Neon, used for both dev and prod) | Connected via pgx pool (`db.go`) to Neon project `lucky-field-23103570`, branch `production`, direct host. `/health` verified ok. Migrations and seed applied |
 | Render | not deployed yet |
 
 ### Dependencies
 
-None outside the standard library yet. Planned: `jackc/pgx/v5` (Phase 1),
+| Package | Version | Why |
+|---|---|---|
+| `github.com/jackc/pgx/v5` | v5.13.0 | Postgres driver + `pgxpool` connection pool |
+
+The other entries in `go.mod`/`go.sum` are pgx's own dependencies. Planned:
 `golang.org/x/crypto/bcrypt` and `golang-jwt/jwt/v5` (Phase 2).
 
 ### How to run
 
+One Neon database is used for both local dev and production (no local Postgres).
+
+**1. Create the Neon project** (console.neon.tech)
+- Create project. Pick the newest Postgres version offered.
+- For the region, pick an EU one (e.g. AWS Frankfurt) and later put the Render service in the
+  same region so queries don't cross continents.
+- Keep the default database (`neondb`) and role.
+
+**2. Copy the connection string**
+- Project dashboard → **Connect**. Choose branch `main` and database `neondb`.
+- Turn **Connection pooling off**. That gives the direct host, without `-pooler` in it.
+  The Go app already pools with pgxpool, and migrations should run on a direct connection.
+- Copy the string. It looks like
+  `postgresql://neondb_owner:<password>@ep-xxx.eu-central-1.aws.neon.tech/neondb?sslmode=require`.
+
+**3. Save it in `backend/.env`** (git-ignored by the root `.gitignore`; never commit it):
+```
+PORT=8080
+FRONTEND_ORIGIN=http://localhost:5173
+DATABASE_URL=<paste the Neon string>
+```
+
+**4. Load `.env` into the PowerShell session** (Go doesn't read `.env` itself; repeat in each new terminal):
 ```
 cd backend
+Get-Content .env | Where-Object { $_ -match '^\s*[^#].*=' } | ForEach-Object { $k, $v = $_ -split '=', 2; Set-Item "env:$($k.Trim())" $v.Trim().Trim('"') }
+```
+It skips comment and blank lines. It splits each line on the first `=` only, because the URL
+itself contains `=`. It strips surrounding double quotes, because `.env` values are often
+written as `KEY="value"`.
+
+Without that strip, Go receives `"postgresql://…"` with the quotes, and pgx no longer sees it as
+a URL. It falls back to its defaults and tries `localhost` with your Windows user name.
+`psql $env:DATABASE_URL` still works in that case, because Windows' argument parsing removes the
+quotes before psql sees them, which makes the problem easy to miss.
+
+**5. Run the SQL against Neon** with the installed psql (faster than pasting into the Neon SQL editor):
+```
+psql $env:DATABASE_URL -v ON_ERROR_STOP=1 -f migrations/0001_init.sql
+psql $env:DATABASE_URL -v ON_ERROR_STOP=1 -f migrations/0002_search.sql
+psql $env:DATABASE_URL -v ON_ERROR_STOP=1 -f seed/seed.sql
+```
+`ON_ERROR_STOP=1` makes psql stop at the first error and exit non-zero. Without it, psql keeps
+going after a failure and the error is easy to miss. Migrations run once each, in order;
+`seed.sql` can be re-run any time (it empties every table first).
+
+Quick check:
+```
+psql $env:DATABASE_URL -c "select count(*) from products;"   # expect 40
+```
+
+**6. Start the server and check health**
+```
 go run .
 ```
-Then open http://localhost:8080/health.
+Open http://localhost:8080/health → expect `{"database":"ok","status":"ok"}`.
+
+If something fails:
+- **The first request after a while is slow:** Neon's free tier suspends the compute after
+  about 5 minutes idle and takes a moment to wake.
+
+**Neon CLI (alternative to steps 1–2).** In the repo root, `neon init` (after `neon login`)
+links the project and writes its variables to `.env.local`:
+- `DATABASE_URL`: the pooled string.
+- `DATABASE_URL_UNPOOLED`: the direct string, which is the one the Go app should use.
+
+`.env.local` and `.neon` are git-ignored. `backend/.env` remains the file the app is run with.
+
+### How the database connection works (pgx pool)
+
+- **Why a pool.** Opening a Postgres connection is slow (network round-trips, auth, TLS on Neon).
+  A pool opens connections once and lends them out. A handler borrows one for a query and
+  gives it back when the query finishes.
+- **Concurrency.** Go's HTTP server runs every request in its own goroutine. One shared
+  connection can only run one query at a time, so concurrent requests would queue. The pool
+  holds several connections (pgx default: the larger of 4 and the CPU count) and is safe to
+  share across goroutines. If all are busy, the next query waits for one to free up.
+- **Startup.** `pgxpool.New` only parses the URL and sets up the pool; it doesn't connect yet.
+  `openDB` calls `Ping` right after, so a wrong password or host stops the server at
+  startup with a clear error, instead of on the first request.
+- **Timeouts.** Both pings run under a `context` deadline (5s at startup, 2s in `/health`).
+  If the database hangs, the call gives up instead of blocking forever. In `/health` the
+  context comes from `r.Context()`, so the ping is also cancelled if the browser disconnects.
+- **Sharing it.** The pool lives in the `app` struct, and handlers are methods on `app`, so
+  every handler reaches it as `a.db`. A struct was chosen over a global variable so the
+  dependency is visible and a test can build an `app` with a test database.
 
 ## Changes
 
@@ -91,3 +179,262 @@ Then open http://localhost:8080/health.
   empty `migrations/` folder.
 - Checked: `gofmt`, `go vet`, `go build` pass. Not yet checked: running the server and calling
   `/health`.
+
+### 2026-12-04 — Frontend → backend connection
+
+- Frontend reads the API base URL from `VITE_API_URL` (`frontend/.env`, git-ignored;
+  `frontend/.env.example` committed). Vite only exposes env vars prefixed `VITE_`, and bakes
+  them in at build time, so on Vercel it must be set before the build.
+- `frontend/src/vite-env.d.ts` types `VITE_API_URL` as a string.
+- `frontend/src/App.tsx` replaced the Vite starter page with a health check: fetches
+  `${VITE_API_URL}/health` on load and shows loading / connected / unreachable (with the reason).
+  Uses an AbortController so the request is cancelled if the component unmounts.
+- Checked: `tsc -b` and `eslint` pass. Not yet checked in a browser.
+
+### 2026-12-08 — Phase 1: schema, seed, database connection
+
+- data-model.md: removed `order_items.product_key_id`. The item ↔ key link now lives only in
+  `product_keys.order_item_id` (`UNIQUE`), and `order_items` has one row per key bought.
+  Reasons: one copy can't disagree with itself, claiming already happens on the key row, and it
+  removes a circular foreign key between the two tables.
+- `migrations/0001_init.sql`: all 8 tables. Choices:
+  - `bigint` identity ids
+  - `text` + `CHECK` instead of Postgres enum types, so adding a value is a one-line change
+  - `numeric(10,2)` for money
+  - `UNIQUE (product_id, seller_id)`: one offer per seller per product
+  - `CHECK compare_at_price > price`
+  - a partial index on unsold keys (`WHERE order_item_id IS NULL`)
+  - indexes for order history lookups
+  - the whole file runs in one transaction
+- `migrations/0002_search.sql`: `pg_trgm` extension + GIN trigram index on `products.name`.
+- `seed/seed.sql`:
+  - 40 products across steam/xbox/psn/epic and eu/global, and 4 fictional sellers.
+  - Offers, keys and deals are generated by short rules (explained in comments) rather than
+    hand-written rows.
+  - 3 banners.
+  - 3 seed buyers who can't log in, and 12 past paid orders created through the same
+    "cheapest offer with stock → order item → claim key" steps checkout will use.
+  - Cyberpunk 2077 (steam) sells 5, which empties its cheapest offer: an out-of-stock seller
+    to show in Phase 6.
+  - Empties all tables first, so it can be re-run.
+- Go: added `jackc/pgx/v5` and `db.go` (`openDB`: create pool + ping).
+  - `main.go` requires `DATABASE_URL` and stores the pool in a new `app` struct.
+  - Routes and handlers became methods on `app`.
+  - `/health` now pings the DB and returns 503 if it's unreachable.
+  - `.env.example` now lists `DATABASE_URL`.
+- Checked: `go mod tidy`, `gofmt`, `go vet` and `go build` pass. Not yet checked: running the
+  migrations and seed on a real Postgres, or calling `/health` with a live DB. The local
+  Postgres needs a password, which I don't have.
+
+### 2026-12-08 — Product descriptions, Neon for dev and prod
+
+- Added `products.description` (`text NOT NULL`) to data-model.md and `0001_init.sql`.
+  `0001_init.sql` was edited in place rather than adding a migration, because it hadn't been
+  run on any database yet.
+- `seed.sql`: 29 short descriptions (1–2 sentences, written for this project), one per game,
+  shared by its platform versions. They are joined with `LEFT JOIN` so that a game missing from
+  the list makes the insert fail on `NOT NULL` instead of quietly dropping the product.
+- Removed a stray `c` line from `.gitignore` (it ignored anything named `c`). Confirmed with
+  `git check-ignore` that `backend/.env` and `frontend/.env` are ignored.
+- Decision: no local Postgres. One Neon database for both local dev and production, so there's
+  no local password or reset to manage. Trade-off: local testing writes to the same data the
+  deployed app shows, which is acceptable for demo data that `seed.sql` can rebuild.
+- Uses Neon's direct (unpooled) connection string, because the app already pools with pgxpool.
+  Steps are under "How to run".
+- Not yet checked: everything in this entry depends on the Neon project, which is still to be
+  created.
+
+### 2026-12-08 — Neon project connected
+
+- Followed Neon's agent setup prompt:
+  - Installed the Neon CLI globally (`npm i -g neon`, v9.15.3) and ran `neon login`.
+  - Ran `neon init --agent claude-code --org-id … --project-id lucky-field-23103570 --no-config`
+    from the repo root.
+  - `--no-config` skipped `neon.ts` and the `@neon/*` JavaScript packages, which don't belong in
+    a Go backend.
+- What `neon init` did:
+  - Wrote `.env.local` with pooled `DATABASE_URL`, `DATABASE_URL_UNPOOLED` and branch info.
+  - Linked the project in `.neon`.
+  - Added `.env.local` and `.neon` to `.gitignore`.
+  - Installed the `neon-postgres` plugin for Claude Code at user scope. It takes effect after
+    Claude Code restarts.
+- `backend/.env` holds `DATABASE_URL` set to the direct (unpooled) string, since pgxpool
+  already pools.
+- Fixed the PowerShell `.env` loader to strip surrounding quotes. With `DATABASE_URL="…"`,
+  Go got the quotes too, and pgx fell back to `localhost`.
+- Checked: built the server, started it with `backend/.env` loaded, and called `/health` →
+  `{"database":"ok","status":"ok"}`. Also checked that the `products` table doesn't exist yet:
+  migrations and seed are still to be run.
+
+### 2026-12-08 — Secrets check, schema and seed applied on Neon
+
+- `backend/.env.example`: replaced the real Neon values with placeholders that show the format
+  of the direct and pooled strings.
+- Git checks:
+  - `.env.local`, `.neon` and `backend/.env` are all git-ignored. The only tracked env file is
+    `backend/.env.example`.
+  - The real password was never committed. `backend/.env.example` appears in one commit
+    (`f82a907`).
+  - `git log --all -S "neon.tech"` and `-S "npg_"` (Neon's password prefix) find no commit in
+    any branch.
+- Ran `0001_init.sql`, `0002_search.sql` and `seed.sql` against Neon with `psql -v ON_ERROR_STOP=1`.
+  All three succeeded.
+- Verified on Neon:
+
+  | products | sellers | offers | deals | keys | unsold keys | orders | order items | banners |
+  |---|---|---|---|---|---|---|---|---|
+  | 40 | 4 | 120 | 10 | 600 | 583 | 12 | 17 | 3 |
+
+  - The keys add up: 120 offers × 5 = 600, and 600 − 17 sold = 583 unsold.
+  - `select name, similarity(name, 'cyberpnk') from products order by 2 desc limit 3` → all
+    three Cyberpunk 2077 products (steam, xbox, psn) at 0.41, above pg_trgm's default match
+    threshold of 0.3.
+    Note for Phase 4: products with the same name tie, so ranking needs a tie-breaker.
+    `similarity` scores a short partial query like "cyber" against the whole name, so
+    `word_similarity` may suit partial names better.
+  - Best sellers (paid order items per product): Cyberpunk 2077 steam 5, Baldur's Gate 3 3,
+    Elden Ring 3, GTA V 2, Hogwarts Legacy 2.
+  - Cyberpunk 2077 (steam) offers: GameDrop €29.99 with 0 keys left (sold out by the seed),
+    NordicKeys €32.04 with 5 left, KeyVault €33.84 with 5 left.
+
+### Password reset (to do, by hand)
+
+The Neon password appeared in the AI chat. That chat is exported into
+`docs/logs/sessions/`, so the password has to be reset before the export is pushed. Steps:
+
+1. console.neon.tech → project `my-first-project` → **Branches** → `production` →
+   **Roles & Databases** tab.
+2. On the `neondb_owner` row, open the **⋯** menu → **Reset password** → confirm. The old password
+   stops working immediately.
+3. Copy the new connection string: dashboard → **Connect**, pooling **off**. Then update:
+   - `backend/.env`: `DATABASE_URL`, the app's direct string.
+   - `.env.local` (repo root): run `neon init -y --agent claude-code --org-id org-summer-heart-20162713 --project-id lucky-field-23103570 --no-config`
+     from the repo root again, or replace the values in `DATABASE_URL` and `DATABASE_URL_UNPOOLED` by hand.
+   - Later, on Render: the `DATABASE_URL` environment variable (not deployed yet).
+   - Not `backend/.env.example`: it only holds placeholders.
+4. Reload `backend/.env` in the terminal with the loader, then `go run .` and check `/health`.
+
+### 2026-12-08 — Neon re-checked after updating backend/.env
+
+- `/health` reports the database ok with the updated `backend/.env` (confirmed by hand).
+- Did not re-run the migrations or the seed. They were already applied earlier the same day,
+  and `0001`/`0002` are one-time files: running them again fails with "already exists" and rolls
+  back. Checked the current state instead:
+
+  | products | offers | product_keys | orders | pg_trgm | trigram index |
+  |---|---|---|---|---|---|
+  | 40 | 120 | 600 | 12 | 1.6 | present |
+
+  - `similarity(name, 'cyberpnk')` top 3 are still the three Cyberpunk 2077 products at 0.41.
+- Rule for later: to reset the demo data, re-run only `seed/seed.sql`. Re-running the migrations
+  would need the tables dropped first.
+
+### 2026-12-08 — Deploy setup (Render + Vercel)
+
+Code changes:
+- `frontend/vercel.json`: SPA rewrite, `/(.*)` → `/index.html`. Vercel serves real files
+  (`/assets/…`) first and only rewrites paths with no file. So refreshing on a client-side route
+  like `/product/42` loads the app instead of Vercel's 404.
+- `frontend/src/App.tsx`: the health check now also shows the `database` field from `/health`.
+  The live page reads "Backend connected · database ok".
+- Checked: `npm run build` (what Vercel runs), `npm run lint`, and
+  `go build -tags netgo -ldflags '-s -w'` (Render's build command) all pass.
+
+Steps (done by hand in the dashboards; the code must be committed and pushed to `main` first,
+because both services deploy from GitHub):
+
+**1. Render: backend web service.** dashboard.render.com → **New +** → **Web Service** →
+connect GitHub → pick `ysk1020/eneba-marketplace`.
+
+| Field | Value |
+|---|---|
+| Name | `eneba-api` (gives `https://eneba-api.onrender.com`, or a suffixed name if taken) |
+| Language | Go |
+| Branch | `main` |
+| Region | Frankfurt (EU Central), same region as Neon |
+| Root Directory | `backend` |
+| Build Command | `go build -tags netgo -ldflags '-s -w' -o app` |
+| Start Command | `./app` |
+| Instance Type | Free |
+| Health Check Path (Advanced) | `/health` |
+
+Notes on the build:
+- Go version: nothing to set. Render reads `go 1.27.4` from `go.mod`, and Go's toolchain
+  switching downloads that version if the installed one is older.
+- `-tags netgo` uses Go's own DNS resolver instead of the system C library's.
+- `-ldflags '-s -w'` strips debug info, making the binary smaller.
+
+Environment variables:
+
+| Key | Value |
+|---|---|
+| `DATABASE_URL` | Neon **direct** string, pasted **without quotes** |
+| `FRONTEND_ORIGIN` | `http://localhost:5173` for now; replaced in step 3 |
+| `JWT_SECRET` | random value; not used until Phase 2 |
+
+- Don't set `PORT`. Render sets it, and `main.go` already reads it.
+- Render stores values literally. Pasting `"postgresql://…"` with the quotes sends the quotes to
+  Go too, and the server falls back to `localhost` (the same bug as the `.env` loader).
+- Generate the `JWT_SECRET` in PowerShell:
+  ```
+  $b = New-Object byte[] 48; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
+  ```
+
+Then **Create Web Service**. The log should end with `listening on :10000`. Open
+`https://<render-name>.onrender.com/health` → `{"database":"ok","status":"ok"}`.
+
+**2. Vercel: frontend.** vercel.com → **Add New…** → **Project** → import
+`ysk1020/eneba-marketplace`.
+
+| Field | Value |
+|---|---|
+| Root Directory | **Edit** → `frontend` |
+| Framework Preset | Vite (detected) |
+| Build / Output | defaults: `npm run build`, `dist` |
+| Env var `VITE_API_URL` | `https://<render-name>.onrender.com`, no trailing slash, no quotes |
+
+**Deploy**. The site gets `https://<project>.vercel.app`.
+
+`VITE_*` variables are baked in at build time. Changing one later only takes effect after
+**Deployments → ⋯ → Redeploy**.
+
+**3. Render: allow the Vercel origin.** Service → **Environment** → edit `FRONTEND_ORIGIN` →
+`https://<project>.vercel.app`, exactly: `https`, no trailing slash, no path. Then
+**Save, rebuild, and deploy**.
+
+**4. Check.**
+- Open the Vercel URL → "Backend connected · database ok".
+- Open `https://<project>.vercel.app/anything` → the same app page, not a 404 (proves the
+  rewrite).
+- On the free tiers, the first visit after a quiet spell is slow: Render sleeps after about
+  15 minutes idle (up to about a minute to wake), and Neon suspends after about 5 minutes. The
+  page shows "Checking backend…" until it's up.
+
+### What a CORS error looks like
+
+`withCORS` always answers with `Access-Control-Allow-Origin: <FRONTEND_ORIGIN>`. The browser
+compares that string exactly with the page's origin (scheme + host + port). If they differ:
+
+- **Page:** "Backend unreachable: Failed to fetch". JavaScript only gets a generic `TypeError`
+  with no details.
+- **Console (F12):**
+  `Access to fetch at 'https://eneba-api.onrender.com/health' from origin 'https://<project>.vercel.app' has been blocked by CORS policy: The 'Access-Control-Allow-Origin' header has a value 'http://localhost:5173' that is not equal to the supplied origin.`
+- **Network tab:** the request shows as a CORS error, but the server did answer (200). Render's
+  log shows a normal `GET /health` line. The backend worked; the browser refused to hand the
+  response to the page.
+- **Usual causes:**
+  - A trailing slash (`https://x.vercel.app/` ≠ `https://x.vercel.app`).
+  - `http` vs `https`.
+  - Still on the step-1 value `http://localhost:5173`.
+  - Opening a Vercel **preview** URL (different hostname) instead of the production one.
+- **How it differs from other failures:**
+  - DB down → "HTTP 503". The CORS headers are still sent, because `withCORS` is the outer
+    layer.
+  - Wrong `VITE_API_URL` → "Failed to fetch" too, but the console shows a network/DNS error
+    or a 404, not a CORS message.
+  - Render asleep → it just stays on "Checking backend…" for a while.
+- **Debug from a terminal** (curl doesn't enforce CORS, so it shows what the server sends):
+  ```
+  curl.exe -i https://<render-name>.onrender.com/health
+  ```
+  Then compare the `Access-Control-Allow-Origin` line with the Vercel URL.
