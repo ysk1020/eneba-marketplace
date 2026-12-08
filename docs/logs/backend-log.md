@@ -380,6 +380,12 @@ Environment variables:
   $b = New-Object byte[] 48; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
   ```
 
+If the build log says `go.mod file not found in current directory or any parent directory`,
+**Root Directory** isn't set: Render built from the repo root, which has no `go.mod`. This
+happened on the first deploy (commit `54a55d0`, which does contain `backend/go.mod`). The fix is
+**Settings → Build & Deploy → Root Directory** = `backend` → **Save**, then
+**Manual Deploy → Deploy latest commit**.
+
 Then **Create Web Service**. The log should end with `listening on :10000`. Open
 `https://<render-name>.onrender.com/health` → `{"database":"ok","status":"ok"}`.
 
