@@ -17,9 +17,11 @@ Each table exists because a specific step in that journey needs it — see [plan
 | region          | enum (eu, us, global, …)         |       |
 | genre           | text                             |       |
 | cover_image_url | text                             |       |
+| search_aliases  | text, default ''                 | shorthand like `gta gta5 gtav` (migration 0003) |
 | created_at      | timestamp                        |       |
 
 **Relationships:** has many `offers`; referenced by `banners.link_product_id`.
+**Search:** `name` and `search_aliases` each have a trigram (GIN) index. Trigrams catch typos in the name, but not abbreviations: "gta" shares almost nothing with "Grand Theft Auto V", so common shorthands are stored as aliases and matched the same way.
 **Why:** a product is already a specific sellable SKU (platform + region baked in), not a game with separate variant tables — Store/Search is the "simple" scope area, so no joins are added for a small, fixed set of filter values.
 
 ### `sellers`

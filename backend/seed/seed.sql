@@ -1,4 +1,4 @@
--- Demo data. Run after both migrations:
+-- Demo data. Run after all migrations:
 --   psql "$DATABASE_URL" -f seed/seed.sql
 --
 -- WARNING: starts by emptying every table (users and orders included) so it can be re-run.
@@ -116,6 +116,29 @@ SELECT sp.name, d.description, sp.slug, sp.platform, sp.region, sp.genre,
        'https://placehold.co/600x800/2b1a4f/ffffff?text=' || replace(sp.slug, '-', '+')
 FROM seed_products sp
 LEFT JOIN seed_descriptions d ON d.name = sp.name;
+
+-- Search aliases: shorthand buyers type that trigrams can't link to the full name.
+-- Matched by name, so every platform version of a game gets the same aliases.
+UPDATE products p
+SET search_aliases = a.aliases
+FROM (VALUES
+    ('Grand Theft Auto V',               'gta gta5 gtav'),
+    ('Red Dead Redemption 2',            'rdr rdr2'),
+    ('Call of Duty: Modern Warfare III', 'cod mw3 mwiii'),
+    ('The Last of Us Part I',            'tlou tlou1'),
+    ('Baldur''s Gate 3',                 'bg3'),
+    ('The Witcher 3: Wild Hunt',         'tw3 witcher3'),
+    ('Cyberpunk 2077',                   'cp2077'),
+    ('God of War',                       'gow'),
+    ('God of War Ragnarok',              'gow gowr'),
+    ('EA Sports FC 25',                  'fifa fifa25 fc25'),
+    ('Forza Horizon 5',                  'fh5'),
+    ('Resident Evil 4',                  're4'),
+    ('Diablo IV',                        'diablo4 d4'),
+    ('Marvel''s Spider-Man 2',           'spiderman2 spidey'),
+    ('Hogwarts Legacy',                  'harry potter')
+) AS a(name, aliases)
+WHERE p.name = a.name;
 
 -- ---------------------------------------------------------------------------
 -- Sellers (fictional).

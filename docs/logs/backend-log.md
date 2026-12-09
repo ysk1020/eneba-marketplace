@@ -29,6 +29,7 @@ package and call each other's functions directly, with no imports between them.
 | `orders_test.go` | placeholder | Phase 5: concurrent checkout test |
 | `migrations/0001_init.sql` | applied on Neon | All 8 tables from data-model.md |
 | `migrations/0002_search.sql` | applied on Neon | `pg_trgm` extension + trigram index on `products.name` |
+| `migrations/0003_search_aliases.sql` | applied on Neon | `products.search_aliases` + its trigram index |
 | `seed/seed.sql` | applied on Neon | 40 products, 4 sellers, 2–4 offers each, 5 keys per offer, 3 banners, 12 past paid orders |
 
 ### Endpoints
@@ -122,6 +123,7 @@ quotes before psql sees them, which makes the problem easy to miss.
 ```
 psql $env:DATABASE_URL -v ON_ERROR_STOP=1 -f migrations/0001_init.sql
 psql $env:DATABASE_URL -v ON_ERROR_STOP=1 -f migrations/0002_search.sql
+psql $env:DATABASE_URL -v ON_ERROR_STOP=1 -f migrations/0003_search_aliases.sql
 psql $env:DATABASE_URL -v ON_ERROR_STOP=1 -f seed/seed.sql
 ```
 `ON_ERROR_STOP=1` makes psql stop at the first error and exit non-zero. Without it, psql keeps
@@ -551,4 +553,86 @@ exact `keys_left`, money in cents.
 - `x' OR '1'='1` → 404 JSON.
 - `/products/` → router's plain-text 404.
 - `GET /products` still works.
+- `gofmt`, `go vet` and `go build` pass.
+
+### 2026-12-09 — Phase 4: typo-tolerant search (pg_trgm) + aliases
+
+Approach agreed before coding: `word_similarity` with the default 0.6 threshold, ILIKE for exact
+substrings, aliases for abbreviations, relevance ranking, a 2-character minimum, and one engine
+(`GET /products?q=`) for both the store and the navbar.
+
+**How pg_trgm works.** It cuts text into 3-letter pieces ("trigrams"), padding word starts and
+ends with spaces, and ignoring case. Two strings are similar when they share many pieces.
+- `cyberpnk` → `"  c" " cy" cyb ybe ber erp rpn pnk "nk "`. It shares 7 of those 9 with
+  "Cyberpunk 2077".
+- A typo breaks only the few pieces around it, so most still match.
+
+**`similarity` vs `word_similarity`, and why `<%`.**
+- `similarity(a, b)` compares whole strings, so long names drag the score down.
+  `witchr` vs "The Witcher 3: Wild Hunt" scores 0.21, below the `%` operator's 0.3 → missed.
+- `word_similarity(q, name)` compares the query with the best-matching part of the name.
+  The same pair scores 0.71.
+- Its operator `q <% name` is true when `word_similarity >= pg_trgm.word_similarity_threshold`
+  (default 0.6).
+- Only operators can use the GIN index (functions can't), so the `WHERE` uses `<%` and `ILIKE`.
+- Measured on Neon:
+  - Every real typo tested scored 0.62–0.72.
+  - Noise scored at most 0.43 (`of war` vs "Call of Duty: Modern Warfare III").
+  - Nonsense (`asdfgh`) scored at most 0.14.
+  - 0.5 matched exactly the same as 0.6, and 0.4 added noise (`of war` went from 2 to 7
+    results).
+  - So the default 0.6 was kept, which also means there's nothing to configure per connection.
+- **Why GIN:** it's a lookup from each trigram to the rows containing it. Postgres fetches
+  candidates for the query's trigrams, then rechecks them. It's fast to read and slower to
+  write, which suits a catalog. With 40 rows Postgres still scans the whole table, because
+  that's cheaper; the index pays off at thousands of products.
+
+**What changed**
+- `migrations/0003_search_aliases.sql`: `products.search_aliases text NOT NULL DEFAULT ''`
+  plus a GIN trigram index.
+  - Trigrams match spelling, not abbreviations: `gta` vs "Grand Theft Auto V" scores 0.25 and
+    isn't a substring either.
+- `seed.sql`: aliases for 15 games (24 products), matched by name so every platform version
+  gets them: gta/gta5/gtav, rdr/rdr2, cod/mw3, tlou, bg3, tw3, cp2077, gow/gowr,
+  fifa/fifa25/fc25, fh5, re4, diablo4/d4, spiderman2/spidey, harry potter.
+  - Re-ran the seed on Neon. It rebuilds all the demo data, and there's only seed data so far.
+- `products.go`, `q`:
+  - Match: `(name ILIKE '%q%' OR search_aliases ILIKE '%q%' OR q <% name OR q <% search_aliases)`.
+    The `%`, `_` and `\` in `q` are escaped for ILIKE. ILIKE guarantees exact substrings
+    (`punk` scores exactly 0.60; `2077` is found as a substring), and `<%` adds typo tolerance.
+  - New sort `relevance`, the default when `q` is present:
+    `greatest(word_similarity(q, name), word_similarity(q, aliases)) DESC, similarity(q, name) DESC, best.price NULLS LAST, p.id`.
+    The second key puts "God of War" (0.64) before "God of War Ragnarok" (0.35). The third puts
+    the cheapest platform first when names tie.
+  - `relevance` without `q` falls back to `newest` instead of failing.
+  - `q` must be 2–100 characters after trimming. One character → 400.
+  - `addArg` returns a value's placeholder number, so one search text can be used in several
+    places (`WHERE` and `ORDER BY`).
+  - The SQL templates write `<%%` because `fmt.Sprintf` treats `%` as a formatting directive.
+- One engine: there's no `/search` endpoint. The navbar dropdown calls
+  `GET /products?q=…&page_size=5`. The Store and "see all results" use the same URL with
+  filters, sort and pages, so they can't disagree.
+
+**Checked** on Neon through the API (relevance order; prices in cents):
+
+| q | results |
+|---|---|
+| `cyberpnk` | Cyberpunk 2077 steam 3204, xbox 3349, psn 3524 (trigrams only, no substring) |
+| `cyber` | same 3 |
+| `witcher` / `witchr` | The Witcher 3 steam 1024, xbox 1174 |
+| `gta` | Grand Theft Auto V steam 1524, psn 1824 (alias) |
+| `asdfgh` | none |
+| `elden rng` | Elden Ring steam, psn |
+| `spiderman` | Marvel's Spider-Man 2 |
+| `hogwarts lgacy` | Hogwarts Legacy steam, psn |
+| `of war` | God of War, then God of War Ragnarok |
+| `rdr2`, `cod`, `tlou`, `bg3`, `fifa` | the matching game (aliases) |
+| `punk` | the 3 Cyberpunks |
+| `cy` | 3 Cyberpunks, then Hogwarts Le**gacy** ×2 (substring, ranked lower) |
+
+- `q=cyber&platform=xbox&platform=psn&sort=price_desc` → psn 3524, then xbox 3349.
+- `sort=relevance` without `q` → newest (ids 40, 39, 38).
+- `q=c` and `q=" c "` → 400 (minimum 2 characters).
+- `sort=nope` → 400.
+- `q=%%` and `q=_%` → 0 results (matched literally).
 - `gofmt`, `go vet` and `go build` pass.

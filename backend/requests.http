@@ -25,14 +25,41 @@ GET {{baseUrl}}/products?min_price=10&max_price=20&sort=price_asc
 ### Store: name contains "cyber". Cyberpunk on Steam shows 3204: its cheapest seller is sold out.
 GET {{baseUrl}}/products?q=cyber&sort=price_asc
 
+### Search: typo -> Cyberpunk 2077 (trigram match, no substring). Default sort = relevance.
+GET {{baseUrl}}/products?q=cyberpnk
+
+### Search: typo in a long name -> The Witcher 3
+GET {{baseUrl}}/products?q=witchr
+
+### Search: alias -> Grand Theft Auto V (via search_aliases)
+GET {{baseUrl}}/products?q=gta
+
+### Search: ranking -> "God of War" before "God of War Ragnarok"
+GET {{baseUrl}}/products?q=of%20war
+
+### Search: nonsense -> 0 items
+GET {{baseUrl}}/products?q=asdfgh
+
+### Navbar dropdown: same endpoint, 5 results
+GET {{baseUrl}}/products?q=cyberpnk&page_size=5
+
+### Search + filter + price sort: matches decided by search, order by price
+GET {{baseUrl}}/products?q=cyber&platform=xbox&platform=psn&sort=price_desc
+
+### relevance without q falls back to newest (no error)
+GET {{baseUrl}}/products?sort=relevance&page_size=3
+
+### 400: q shorter than 2 characters
+GET {{baseUrl}}/products?q=c
+
 ### Store: page 2
 GET {{baseUrl}}/products?page=2&page_size=10
 
 ### Store: page past the end -> empty items, total still correct
 GET {{baseUrl}}/products?page=99
 
-### Store: a literal % is not a wildcard -> 0 items
-GET {{baseUrl}}/products?q=%25
+### Store: "%%" is matched literally, not as a wildcard -> 0 items
+GET {{baseUrl}}/products?q=%25%25
 
 ### 400: unknown platform
 GET {{baseUrl}}/products?platform=nintendo

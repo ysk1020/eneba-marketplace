@@ -23,6 +23,7 @@ var (
 
 	// ORDER BY can't take placeholders, so each allowed sort maps to SQL written here.
 	// Every option ends with p.id so the order is unique and pages never overlap.
+	// "relevance" isn't here: it needs the search text's placeholder (see relevanceOrder).
 	productSorts = map[string]string{
 		"newest":     "p.created_at DESC, p.id DESC",
 		"price_asc":  "best.price ASC NULLS LAST, p.id",
@@ -41,8 +42,25 @@ const (
 	defaultPageSize = 24
 	maxPageSize     = 48
 	maxPage         = 10000
+	minQueryLength  = 2
 	maxQueryLength  = 100
 )
+
+// Search match: an exact substring (ILIKE) or a close spelling (<%, meaning
+// word_similarity >= pg_trgm.word_similarity_threshold, default 0.6), in the name or the
+// aliases. Operators, not functions, so the GIN trigram indexes can be used.
+// %[1]d = placeholder of the '%text%' pattern, %[2]d = placeholder of the raw text.
+// "<%%" is how fmt.Sprintf writes a literal "<%".
+const searchCondition = `(p.name ILIKE $%[1]d OR p.search_aliases ILIKE $%[1]d
+       OR $%[2]d <%% p.name OR $%[2]d <%% p.search_aliases)`
+
+// Relevance: best word-level fit (name or alias), then the name closest overall
+// ("God of War" before "God of War Ragnarok"), then cheapest (same game on several
+// platforms), then id. %[1]d = placeholder of the raw search text.
+const relevanceOrder = `greatest(word_similarity($%[1]d, p.name), word_similarity($%[1]d, p.search_aliases)) DESC,
+         similarity($%[1]d, p.name) DESC,
+         best.price ASC NULLS LAST,
+         p.id`
 
 // For each product, the LATERAL subquery picks its cheapest offer that still has an
 // unsold key ("best") and counts how many offers have stock. count(*) OVER () runs
@@ -72,11 +90,16 @@ type productQuery struct {
 	pageSize int
 }
 
-// add appends a value and a condition that refers to it by its placeholder number.
-// condition contains one %d, which becomes $1, $2, ...
-func (pq *productQuery) add(condition string, value any) {
+// addArg stores a value and returns its placeholder number (1 for $1, 2 for $2, ...).
+func (pq *productQuery) addArg(value any) int {
 	pq.args = append(pq.args, value)
-	pq.where = append(pq.where, fmt.Sprintf(condition, len(pq.args)))
+	return len(pq.args)
+}
+
+// add stores a value and a condition that uses it. condition contains one %d, which
+// becomes the value's placeholder number.
+func (pq *productQuery) add(condition string, value any) {
+	pq.where = append(pq.where, fmt.Sprintf(condition, pq.addArg(value)))
 }
 
 func parseProductQuery(v url.Values) (productQuery, error) {
@@ -119,22 +142,35 @@ func parseProductQuery(v url.Values) (productQuery, error) {
 		pq.add("best.price * 100 <= $%d", maxCents)
 	}
 
+	searchArg := 0 // placeholder number of the raw search text; 0 = no search
 	if q := strings.TrimSpace(v.Get("q")); q != "" {
-		if len([]rune(q)) > maxQueryLength {
+		n := len([]rune(q))
+		if n < minQueryLength {
+			return pq, fmt.Errorf("q must be at least %d characters", minQueryLength)
+		}
+		if n > maxQueryLength {
 			return pq, fmt.Errorf("q must be at most %d characters", maxQueryLength)
 		}
-		pq.add("p.name ILIKE $%d", "%"+likeEscaper.Replace(q)+"%")
+		patternArg := pq.addArg("%" + likeEscaper.Replace(q) + "%")
+		searchArg = pq.addArg(q)
+		pq.where = append(pq.where, fmt.Sprintf(searchCondition, patternArg, searchArg))
 	}
 
+	// Default sort: relevance when searching, newest otherwise. "relevance" without a
+	// search has nothing to rank by, so it falls back to newest instead of failing.
 	sort := v.Get("sort")
-	if sort == "" {
-		sort = "newest"
+	switch {
+	case sort == "" || sort == "relevance":
+		if searchArg > 0 {
+			pq.orderBy = fmt.Sprintf(relevanceOrder, searchArg)
+		} else {
+			pq.orderBy = productSorts["newest"]
+		}
+	case productSorts[sort] != "":
+		pq.orderBy = productSorts[sort]
+	default:
+		return pq, fmt.Errorf("unknown sort %q (use relevance, newest, price_asc or price_desc)", sort)
 	}
-	orderBy, ok := productSorts[sort]
-	if !ok {
-		return pq, fmt.Errorf("unknown sort %q (use newest, price_asc or price_desc)", sort)
-	}
-	pq.orderBy = orderBy
 
 	if s := v.Get("page"); s != "" {
 		n, err := strconv.Atoi(s)
@@ -172,7 +208,8 @@ func parsePriceCents(v url.Values, name string) (cents int64, ok bool, err error
 }
 
 // handleListProducts serves GET /products: the store catalog with optional filters
-// (platform, region, min_price, max_price, q), sort and page.
+// (platform, region, min_price, max_price, q), sort and page. It is also the search
+// endpoint: the navbar calls it with ?q=...&page_size=5.
 func (a *app) handleListProducts(w http.ResponseWriter, r *http.Request) {
 	pq, err := parseProductQuery(r.URL.Query())
 	if err != nil {
