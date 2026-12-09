@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 var (
@@ -236,4 +238,73 @@ SELECT p.id, p.slug, p.name, p.platform, p.region, p.genre, p.cover_image_url,
 		Total:      total,
 		TotalPages: (total + pq.pageSize - 1) / pq.pageSize,
 	})
+}
+
+// handleGetProduct serves GET /products/{slug}: the product page with every seller's
+// offer. Two queries: the product (404 if missing), then its offers.
+func (a *app) handleGetProduct(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	var p ProductDetail
+	err := a.db.QueryRow(ctx, `
+SELECT id, slug, name, description, platform, region, genre, cover_image_url
+FROM products
+WHERE slug = $1`, slug).Scan(
+		&p.ID, &p.Slug, &p.Name, &p.Description, &p.Platform, &p.Region, &p.Genre, &p.CoverImageURL)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "product not found")
+		return
+	}
+	if err != nil {
+		log.Printf("get product %q: %v", slug, err)
+		writeError(w, http.StatusInternalServerError, "could not load product")
+		return
+	}
+
+	// stock runs once per offer and counts its unsold keys; its WHERE matches the
+	// partial index product_keys_unsold_idx. CROSS (not LEFT) because count(*)
+	// always returns exactly one row, 0 included. Order: in stock first, then
+	// cheapest, then offer id so equal prices keep a fixed order.
+	rows, err := a.db.Query(ctx, `
+SELECT o.id, s.id, s.name, s.rating::float8,
+       (o.price * 100)::bigint,
+       (o.compare_at_price * 100)::bigint,
+       stock.keys_left
+FROM offers o
+JOIN sellers s ON s.id = o.seller_id
+CROSS JOIN LATERAL (
+    SELECT count(*) AS keys_left
+    FROM product_keys k
+    WHERE k.offer_id = o.id AND k.order_item_id IS NULL
+) stock
+WHERE o.product_id = $1
+ORDER BY stock.keys_left = 0, o.price, o.id`, p.ID)
+	if err != nil {
+		log.Printf("get product %q: offers: %v", slug, err)
+		writeError(w, http.StatusInternalServerError, "could not load product")
+		return
+	}
+	defer rows.Close()
+
+	p.Offers = []Offer{} // [] rather than null when the product has no sellers
+	for rows.Next() {
+		var o Offer
+		if err := rows.Scan(&o.ID, &o.Seller.ID, &o.Seller.Name, &o.Seller.Rating,
+			&o.PriceCents, &o.CompareAtPriceCents, &o.KeysLeft); err != nil {
+			log.Printf("get product %q: scan offer: %v", slug, err)
+			writeError(w, http.StatusInternalServerError, "could not load product")
+			return
+		}
+		p.Offers = append(p.Offers, o)
+	}
+	if err := rows.Err(); err != nil {
+		log.Printf("get product %q: offers rows: %v", slug, err)
+		writeError(w, http.StatusInternalServerError, "could not load product")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, p)
 }

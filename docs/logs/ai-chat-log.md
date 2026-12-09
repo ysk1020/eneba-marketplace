@@ -15,6 +15,7 @@ Tool: Claude Code. Model: Claude Sonnet 5, switched to Claude Opus 5.5 partway t
 | 2026-12-08 | [02-db-and-deploy.md](sessions/02-db-and-deploy.md) | Re-checked Neon after the `backend/.env` update. The schema and data were already in place, so nothing was re-run. Counts and the pg_trgm test confirmed. |
 | 2026-12-08 | [02-db-and-deploy.md](sessions/02-db-and-deploy.md) | Deploy prep. Added `frontend/vercel.json` (SPA rewrite) and made the health check show database status. Wrote the step-by-step Render + Vercel setup and an explanation of CORS errors in [backend-log.md](backend-log.md). Deploying itself is a manual step. Fixed the first Render build failure (Root Directory not set). |
 | 2026-12-09 | _not exported yet_ | Phase 2: proposed and agreed the `GET /products` design (optional filters with placeholders, cheapest in-stock offer via `LEFT JOIN LATERAL`, whitelisted sort, offset pagination, cents in JSON). Implemented it in `products.go` and `models.go`, added `requests.http`, and ran every request against Neon. Moved the session export into `sessions/`. Details in [backend-log.md](backend-log.md). |
+| 2026-12-09 | _not exported yet_ | Proposed and agreed `GET /products/{slug}` (two queries, sold-out offers last, exact `keys_left`, cents). Implemented, tested against Neon, committed and pushed. Then proposed the search deep dive (pg_trgm), waiting for approval. Details in [backend-log.md](backend-log.md). |
 
 Notes:
 - [02-db-and-deploy.md](sessions/02-db-and-deploy.md) is one export covering the conversation from

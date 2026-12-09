@@ -19,8 +19,8 @@ package and call each other's functions directly, with no imports between them.
 | `middleware.go` | working | `withCORS`, `withLogging` |
 | `respond.go` | working | `writeJSON`, `writeError` |
 | `.env.example` | done | Env vars with dummy values |
-| `models.go` | working | `ProductCard`, `ProductList` (more structs added per phase) |
-| `products.go` | working (list) | `GET /products`: filters, sort, pagination. Product page comes in Phase 6 |
+| `models.go` | working | `ProductCard`, `ProductList`, `ProductDetail`, `Offer`, `Seller` |
+| `products.go` | working | `GET /products` (filters, sort, pagination) and `GET /products/{slug}` (product page with offers) |
 | `requests.http` | working | Example calls for VS Code's REST Client extension |
 | `homepage.go` | placeholder | Phase 2: homepage blocks |
 | `auth.go` | placeholder | Phase 2: signup, login, JWT |
@@ -37,6 +37,7 @@ package and call each other's functions directly, with no imports between them.
 |---|---|---|---|---|
 | GET | `/health` | no | `app.handleHealth` (routes.go) | 200 `{"status":"ok","database":"ok"}`, or 503 `{"status":"error","database":"unreachable"}` |
 | GET | `/products` | no | `app.handleListProducts` (products.go) | 200 `ProductList` (items, page, page_size, total, total_pages); 400 `{"error":…}` on bad input |
+| GET | `/products/{slug}` | no | `app.handleGetProduct` (products.go) | 200 `ProductDetail` with `offers`; 404 `{"error":"product not found"}` |
 
 ### How a request flows
 
@@ -505,4 +506,49 @@ Anything invalid → 400 `{"error": "..."}`. Unknown parameters are ignored.
   `1e3`, `page_size=500`.
 - Not covered by real data: `NULLS LAST` for a fully sold-out product. No such product exists
   in the seed.
+- `gofmt`, `go vet` and `go build` pass.
+
+### 2026-12-09 — GET /products/{slug} (product page)
+
+Approach agreed before coding: two queries, sold-out offers shown last (disabled in the UI),
+exact `keys_left`, money in cents.
+
+- **Two queries.** First the product by slug (`QueryRow`; `pgx.ErrNoRows` → 404), then its
+  offers joined with sellers.
+  - Why not one: a join would repeat the product on every offer row, and `json_agg` would move
+    the response shape into SQL.
+  - The extra round trip is about a millisecond.
+  - The two reads aren't in a transaction. Stock can change between them, which is fine for a
+    display page; checkout re-checks inside its own transaction.
+- **Keys left.** `CROSS JOIN LATERAL (SELECT count(*) … WHERE k.offer_id = o.id AND k.order_item_id IS NULL) stock`.
+  - Its `WHERE` matches the partial index `product_keys_unsold_idx`.
+  - `CROSS` rather than `LEFT`, because `count(*)` always returns one row (0 included).
+  - Changed from the proposal's subquery in `SELECT`: Postgres doesn't allow an output alias
+    inside an `ORDER BY` expression, so `ORDER BY keys_left = 0` would fail. The lateral gives
+    `stock.keys_left` a real name.
+- **Order.** `ORDER BY stock.keys_left = 0, o.price, o.id`: in-stock first (`false` sorts
+  before `true`), then cheapest, then by id. The first offer with keys is the same price the
+  store card shows.
+- **Errors.**
+  - Unknown slug → 404 `{"error":"product not found"}`.
+  - Product with no offers → 200 with `"offers": []`.
+  - Other database errors → 500 `{"error":"could not load product"}`, details only in the
+    server log.
+  - The slug is only ever a placeholder value, so it needs no format check.
+  - `GET /products/` (empty slug) is rejected by the Go router itself with a plain-text 404.
+- **JSON.**
+  - `ProductDetail` includes `description`.
+  - Each `offers[]` item has `id` (the cart will store offer ids), `seller {id, name, rating}`,
+    `price_cents`, `compare_at_price_cents` and `keys_left`.
+  - `rating` is cast to `float8` and sent as a plain number, since it isn't money.
+
+**Checked** against Neon:
+- Cyberpunk 2077 (steam): NordicKeys 3204 (5 left), KeyVault 3384 (5 left), then GameDrop 2999
+  (0 left) last.
+- Stardew Valley: NordicKeys 724 with `compare_at_price_cents` 1118 and 4 left (one seeded
+  sale), then 3 more sellers by price.
+- `no-such-game` → 404 JSON.
+- `x' OR '1'='1` → 404 JSON.
+- `/products/` → router's plain-text 404.
+- `GET /products` still works.
 - `gofmt`, `go vet` and `go build` pass.

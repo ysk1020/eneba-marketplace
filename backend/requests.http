@@ -48,3 +48,18 @@ GET {{baseUrl}}/products?min_price=1e3
 
 ### 400: page_size over the limit
 GET {{baseUrl}}/products?page_size=500
+
+### Product page: Cyberpunk on Steam. GameDrop (cheapest) is sold out -> listed last, keys_left 0
+GET {{baseUrl}}/products/cyberpunk-2077-steam-global
+
+### Product page: Stardew Valley has a deal (compare_at_price_cents set on its cheapest offer)
+GET {{baseUrl}}/products/stardew-valley-steam-global
+
+### Product page: unknown slug -> 404 {"error":"product not found"}
+GET {{baseUrl}}/products/no-such-game
+
+### Product page: SQL in the slug is just a value that matches nothing -> 404
+GET {{baseUrl}}/products/x'%20OR%20'1'='1
+
+### Empty slug: rejected by Go's router before our handler -> plain-text 404
+GET {{baseUrl}}/products/
