@@ -1,0 +1,7 @@
+/* minmax(0, 1fr) lets the column shrink to the page width; the default (auto)
+   would grow to fit a product row's full scroll width and overflow the page. */
+.blocks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-10);
+}

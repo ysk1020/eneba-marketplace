@@ -1,0 +1,101 @@
+.carousel {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-darkest);
+}
+
+/* Banners are 3:1 (1200x400 in the seed data). */
+.slide {
+  position: relative;
+  display: block;
+  aspect-ratio: 3 / 1;
+  min-height: 200px;
+}
+
+.image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Dark fade at the bottom so the white title reads on any image. */
+.caption {
+  position: absolute;
+  inset: auto 0 0 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-10) var(--space-8) var(--space-10);
+  background: linear-gradient(to top, rgba(31, 10, 77, 0.9), transparent);
+}
+
+.title {
+  font-size: clamp(var(--fs-xl), 3vw, 2.5rem);
+  font-weight: var(--fw-bold);
+  line-height: 1.1;
+}
+
+.cta {
+  padding: var(--space-2) var(--space-5);
+  border-radius: var(--radius-sm);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
+  transition: background var(--transition);
+}
+
+.slide:hover .cta {
+  background: var(--color-accent-hover);
+}
+
+.arrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(31, 10, 77, 0.6);
+  font-size: 1.75rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--transition);
+}
+
+.arrow:hover {
+  background: var(--color-surface-hover);
+}
+
+.prev {
+  left: var(--space-4);
+}
+
+.next {
+  right: var(--space-4);
+}
+
+.dots {
+  position: absolute;
+  right: var(--space-8);
+  bottom: var(--space-4);
+  display: flex;
+  gap: var(--space-2);
+}
+
+.dot {
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.4);
+  cursor: pointer;
+}
+
+.dotActive {
+  background: var(--color-accent);
+}

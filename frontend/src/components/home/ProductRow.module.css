@@ -1,0 +1,20 @@
+.title {
+  margin-bottom: var(--space-4);
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-bold);
+}
+
+/* One horizontal line of cards; scrolls sideways when there are more than fit. */
+.row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(170px, calc((100% - 5 * var(--space-4)) / 6));
+  gap: var(--space-4);
+  overflow-x: auto;
+  padding-bottom: var(--space-2);
+  scroll-snap-type: x mandatory;
+}
+
+.row > li {
+  scroll-snap-align: start;
+}
