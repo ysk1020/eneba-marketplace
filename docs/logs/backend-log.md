@@ -22,7 +22,8 @@ package and call each other's functions directly, with no imports between them.
 | `models.go` | working | `ProductCard`, `ProductList`, `ProductDetail`, `Offer`, `Seller` |
 | `products.go` | working | `GET /products` (filters, sort, pagination) and `GET /products/{slug}` (product page with offers) |
 | `requests.http` | working | Example calls for VS Code's REST Client extension |
-| `homepage.go` | placeholder | Phase 2: homepage blocks |
+| `homepage.go` | working | `GET /homepage`: `buildHomepage` plus one builder per block (banners, best sellers, deals) |
+| `homepage_test.go` | working | Unit tests for block failure isolation (fake builders, no DB) |
 | `auth.go` | placeholder | Phase 2: signup, login, JWT |
 | `search.go` | placeholder | Phase 4: pg_trgm search |
 | `orders.go` | placeholder | Phase 5: checkout + order history |
@@ -39,6 +40,7 @@ package and call each other's functions directly, with no imports between them.
 | GET | `/health` | no | `app.handleHealth` (routes.go) | 200 `{"status":"ok","database":"ok"}`, or 503 `{"status":"error","database":"unreachable"}` |
 | GET | `/products` | no | `app.handleListProducts` (products.go) | 200 `ProductList` (items, page, page_size, total, total_pages); 400 `{"error":…}` on bad input |
 | GET | `/products/{slug}` | no | `app.handleGetProduct` (products.go) | 200 `ProductDetail` with `offers`; 404 `{"error":"product not found"}` |
+| GET | `/homepage` | no | `app.handleHomepage` (homepage.go) | 200 `{"blocks":[…]}` in display order; 500 only if every block fails |
 
 ### How a request flows
 
@@ -636,3 +638,69 @@ ends with spaces, and ignoring case. Two strings are similar when they share man
 - `sort=nope` → 400.
 - `q=%%` and `q=_%` → 0 results (matched literally).
 - `gofmt`, `go vet` and `go build` pass.
+
+### 2026-12-09 — GET /homepage (backend-driven blocks)
+
+Approach agreed before coding: an ordered list of typed blocks, one builder function per block,
+best sellers from paid order items, deals by biggest discount, product blocks reusing the store
+card.
+
+- **Response.** `{"blocks": [...]}` in display order. Each block has `id` (a stable React key),
+  `type` and `title` (`null` for the hero), plus `banners` or `products` depending on type.
+  - `banner_carousel` → `banners[]`: `{id, title, image_url, product_slug|null}`.
+  - `product_row` → `products[]`: the same `ProductCard` as `GET /products`, so the frontend
+    reuses one card component.
+- **Frontend contract.** The frontend picks a component by `type` from a lookup table and
+  skips unknown types, so the backend can add a block before the frontend knows it.
+- **One builder per block** (`bannersBlock`, `bestSellersBlock`, `dealsBlock`): each runs one
+  query and returns one block. That's the spec's "each block gets content from its own source",
+  inside one Go service.
+  - `buildHomepage` runs them **one after another**.
+  - A builder that fails is logged and skipped, and a block with no items is left out.
+  - The endpoint returns 500 only when every builder failed.
+  - `buildHomepage` takes the builders as a list, so `homepage_test.go` can test this with fake
+    builders and no database.
+- **Best sellers.** Paid order items counted per product over all time (`orders.status = 'paid'`,
+  via `offers` to `products`). Only products with stock (`best.price IS NOT NULL`), so every
+  card is buyable. Order: sold desc, then cheapest, then id. 8 max.
+  - All time rather than "last 30 days": some seed orders are exactly 30 days old.
+- **Deals.** Products whose card offer (the cheapest with stock) has a `compare_at_price`.
+  Order: `(1 - price / compare_at_price)` desc, i.e. the biggest discount first. 8 max.
+  - The deal must be on the offer the card shows, otherwise the badge would advertise a price
+    the buyer can't get.
+- **Banners.** `WHERE active ORDER BY sort_order, id`, with a `LEFT JOIN` to `products` for the
+  slug.
+- **Shared with the store** (moved out of the list handler):
+  - `bestOfferJoin`: the cheapest-in-stock lateral subquery.
+  - `productCardColumns` and `scanProductCards`: one card shape for every endpoint.
+  - New card field `discount_percent`: `round((1 - price / compare_at_price) * 100)`, `null`
+    when there's no deal. Calculated in SQL so the frontend only displays it. The store cards
+    have it too.
+- **Adding a block type:**
+  1. Write a builder.
+  2. Add it to the list in `handleHomepage`; list order = page order.
+  3. A new `type` also needs one React component registered in the lookup table. A new
+     `product_row` (e.g. "New releases" from the newest query) needs no frontend change.
+
+**Next step (not done): load blocks in parallel.**
+- Each builder could run in its own goroutine. A `sync.WaitGroup` would wait for all of them,
+  and each goroutine would write only to its own slot (`results[i]`), so there's no shared
+  write and no data race.
+- The pgx pool hands each goroutine its own connection.
+- Skipped for now: each query takes about a millisecond on Render ↔ Neon (same region), so the
+  saving is a few ms. The homepage is in the "simple but real" scope, and the failure isolation
+  above doesn't need concurrency.
+
+**Checked** against Neon:
+- **hero:** 3 banners in `sort_order`, linking to the cyberpunk, elden-ring and baldurs-gate-3
+  slugs.
+- **best_sellers:** Cyberpunk 2077 (5 sold), Elden Ring and Baldur's Gate 3 (3 each, cheaper
+  first), GTA V and Hogwarts Legacy (2), Stardew Valley and Forza Horizon 5 (1).
+- **deals:** 8 of the 10 seeded deals, biggest discount first (37% … 36%). Stardew (35%) and
+  Hades are below the cut.
+  - The seed gives every deal about the same discount (×1.6). Varying it would make the order
+    more visible in a demo.
+- `GET /products?q=stardew` → `discount_percent: 35`. A product without a deal →
+  `discount_percent: null`.
+- `go test` (3 tests: failed and empty blocks skipped in order; all failed → error; all empty
+  → no error), `gofmt`, `go vet` and `go build` pass.

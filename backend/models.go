@@ -12,7 +12,32 @@ type ProductCard struct {
 	CoverImageURL       *string `json:"cover_image_url"`
 	PriceCents          *int64  `json:"price_cents"`
 	CompareAtPriceCents *int64  `json:"compare_at_price_cents"`
+	DiscountPercent     *int    `json:"discount_percent"` // nil when not on deal
 	OfferCount          int     `json:"offer_count"`
+}
+
+// Banner is one slide of the homepage hero. ProductSlug is nil when the banner
+// doesn't link to a product.
+type Banner struct {
+	ID          int64   `json:"id"`
+	Title       string  `json:"title"`
+	ImageURL    string  `json:"image_url"`
+	ProductSlug *string `json:"product_slug"`
+}
+
+// HomepageBlock is one section of the homepage. Type tells the frontend which component
+// renders it; only the field for that type is filled (banners or products).
+type HomepageBlock struct {
+	ID       string        `json:"id"`
+	Type     string        `json:"type"`
+	Title    *string       `json:"title"`
+	Banners  []Banner      `json:"banners,omitempty"`
+	Products []ProductCard `json:"products,omitempty"`
+}
+
+// Homepage is the GET /homepage response: blocks in display order.
+type Homepage struct {
+	Blocks []HomepageBlock `json:"blocks"`
 }
 
 // Seller is shown on each offer so the buyer can compare who they buy from.

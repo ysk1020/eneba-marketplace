@@ -62,12 +62,11 @@ const relevanceOrder = `greatest(word_similarity($%[1]d, p.name), word_similarit
          best.price ASC NULLS LAST,
          p.id`
 
-// For each product, the LATERAL subquery picks its cheapest offer that still has an
+// For each product p, the LATERAL subquery picks its cheapest offer that still has an
 // unsold key ("best") and counts how many offers have stock. count(*) OVER () runs
 // before LIMIT 1, so it counts all in-stock offers. LEFT JOIN keeps products where
-// every offer is sold out, with best.* as NULL.
-const productListFrom = `
-FROM products p
+// every offer is sold out, with best.* as NULL. Shared by the store and the homepage.
+const bestOfferJoin = `
 LEFT JOIN LATERAL (
     SELECT o.price,
            o.compare_at_price,
@@ -79,6 +78,35 @@ LEFT JOIN LATERAL (
     ORDER BY o.price, o.id
     LIMIT 1
 ) best ON true`
+
+const productListFrom = "\nFROM products p" + bestOfferJoin
+
+// productCardColumns selects one ProductCard, in the order scanProductCards reads it.
+// Needs p (products) and best (bestOfferJoin). discount_percent is only set when the
+// card's offer has a compare_at_price (a CHECK keeps it above price, so it's 1-99).
+const productCardColumns = `p.id, p.slug, p.name, p.platform, p.region, p.genre, p.cover_image_url,
+       (best.price * 100)::bigint,
+       (best.compare_at_price * 100)::bigint,
+       CASE WHEN best.compare_at_price IS NOT NULL
+            THEN round((1 - best.price / best.compare_at_price) * 100)::int END,
+       coalesce(best.offer_count, 0)`
+
+// scanProductCards reads rows selected with productCardColumns and closes them.
+// Returns [] rather than nil so the JSON is an empty array, not null.
+func scanProductCards(rows pgx.Rows) ([]ProductCard, error) {
+	defer rows.Close()
+	cards := []ProductCard{}
+	for rows.Next() {
+		var c ProductCard
+		if err := rows.Scan(&c.ID, &c.Slug, &c.Name, &c.Platform, &c.Region, &c.Genre,
+			&c.CoverImageURL, &c.PriceCents, &c.CompareAtPriceCents, &c.DiscountPercent,
+			&c.OfferCount); err != nil {
+			return nil, err
+		}
+		cards = append(cards, c)
+	}
+	return cards, rows.Err()
+}
 
 // productQuery is the parsed, validated query string. where holds SQL fragments
 // written in this file; user values only ever go into args.
@@ -233,11 +261,7 @@ func (a *app) handleListProducts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	listSQL := `
-SELECT p.id, p.slug, p.name, p.platform, p.region, p.genre, p.cover_image_url,
-       (best.price * 100)::bigint,
-       (best.compare_at_price * 100)::bigint,
-       coalesce(best.offer_count, 0)` +
+	listSQL := "\nSELECT " + productCardColumns +
 		productListFrom + whereSQL +
 		"\nORDER BY " + pq.orderBy +
 		fmt.Sprintf("\nLIMIT $%d OFFSET $%d", len(pq.args)+1, len(pq.args)+2)
@@ -249,21 +273,9 @@ SELECT p.id, p.slug, p.name, p.platform, p.region, p.genre, p.cover_image_url,
 		writeError(w, http.StatusInternalServerError, "could not load products")
 		return
 	}
-	defer rows.Close()
-
-	items := []ProductCard{} // [] rather than null in JSON when nothing matches
-	for rows.Next() {
-		var c ProductCard
-		if err := rows.Scan(&c.ID, &c.Slug, &c.Name, &c.Platform, &c.Region, &c.Genre,
-			&c.CoverImageURL, &c.PriceCents, &c.CompareAtPriceCents, &c.OfferCount); err != nil {
-			log.Printf("list products: scan: %v", err)
-			writeError(w, http.StatusInternalServerError, "could not load products")
-			return
-		}
-		items = append(items, c)
-	}
-	if err := rows.Err(); err != nil {
-		log.Printf("list products: rows: %v", err)
+	items, err := scanProductCards(rows)
+	if err != nil {
+		log.Printf("list products: scan: %v", err)
 		writeError(w, http.StatusInternalServerError, "could not load products")
 		return
 	}

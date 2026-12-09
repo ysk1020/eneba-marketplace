@@ -7,6 +7,9 @@
 ### Health
 GET {{baseUrl}}/health
 
+### Homepage: hero banners, best sellers, deals (blocks in display order)
+GET {{baseUrl}}/homepage
+
 ### Store: first page, default sort (newest)
 GET {{baseUrl}}/products
 

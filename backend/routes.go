@@ -12,6 +12,7 @@ func (a *app) routes() *http.ServeMux {
 	mux.HandleFunc("GET /health", a.handleHealth)
 	mux.HandleFunc("GET /products", a.handleListProducts)
 	mux.HandleFunc("GET /products/{slug}", a.handleGetProduct)
+	mux.HandleFunc("GET /homepage", a.handleHomepage)
 	return mux
 }
 
