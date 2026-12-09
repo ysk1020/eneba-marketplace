@@ -1,0 +1,63 @@
+/*
+ * Design tokens. Colour, font and radius values are taken from eneba.com's own
+ * stylesheet (main.*.css), so every component reads them from here instead of
+ * hardcoding hex values.
+ */
+:root {
+  /* Purple surfaces, lightest to darkest. --color-bg is Eneba's body background. */
+  --color-surface-hover: #5825cc;
+  --color-bg: #4618ac;
+  --color-bg-deep: #351183;
+  --color-bg-darker: #2c0e6c;
+  --color-bg-darkest: #1f0a4d;
+
+  /* Yellow accent: primary buttons, badges, link hover. */
+  --color-accent: #fad318;
+  --color-accent-hover: #f0a613;
+  --color-on-accent: #2c0e6c;
+
+  --color-text: #fff;
+  --color-text-muted: #b3aac9;
+  --color-border: rgba(255, 255, 255, 0.12);
+
+  --color-success: #23c299;
+  --color-danger: #e76a8c;
+  --color-danger-hover: #d32252;
+
+  /* Eneba's inputs: a dark translucent fill with an inset shadow. */
+  --input-bg: rgba(0, 0, 0, 0.2);
+  --input-shadow: inset 0 1px 3px #1f0a4d;
+
+  /* Typography. Eneba uses Metropolis at three weights. */
+  --font: 'Metropolis', Arial, Helvetica, sans-serif;
+  --fw-regular: 400;
+  --fw-medium: 600;
+  --fw-bold: 800;
+  --fs-xs: 0.75rem;
+  --fs-sm: 0.875rem;
+  --fs-md: 1rem;
+  --fs-lg: 1.25rem;
+  --fs-xl: 1.5rem;
+  --fs-2xl: 2rem;
+
+  /* Spacing on a 4px scale. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* Eneba keeps corners mostly sharp. */
+  --radius-sm: 3px;
+  --radius-md: 5px;
+  --radius-lg: 12px;
+  --radius-pill: 20px;
+
+  --content-width: 1280px;
+  --header-height: 64px;
+  --transition: 150ms ease-in-out;
+}

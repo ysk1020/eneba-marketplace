@@ -1,0 +1,110 @@
+.header {
+  background: var(--color-bg-darker);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  max-width: var(--content-width);
+  min-height: var(--header-height);
+  margin: 0 auto;
+  padding: var(--space-3) var(--space-4);
+}
+
+.logo {
+  font-size: 1.75rem;
+  font-weight: var(--fw-bold);
+  letter-spacing: -0.5px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.logoAccent {
+  color: var(--color-accent);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.iconLink {
+  position: relative;
+  display: flex;
+  transition: color var(--transition);
+}
+
+.iconLink:hover {
+  color: var(--color-accent);
+}
+
+/* Eneba's small yellow count badge. */
+.badge {
+  position: absolute;
+  top: -8px;
+  right: -10px;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+  line-height: 18px;
+  text-align: center;
+}
+
+.login {
+  font-weight: var(--fw-medium);
+  font-size: var(--fs-sm);
+  transition: color var(--transition);
+}
+
+.login:hover {
+  color: var(--color-accent);
+}
+
+.categories {
+  display: flex;
+  gap: var(--space-6);
+  max-width: var(--content-width);
+  margin: 0 auto;
+  padding: 0 var(--space-4);
+  overflow-x: auto;
+}
+
+.category {
+  padding: var(--space-2) 0 var(--space-3);
+  border-bottom: 2px solid transparent;
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  transition:
+    color var(--transition),
+    border-color var(--transition);
+}
+
+.category:hover {
+  color: var(--color-text);
+  border-bottom-color: var(--color-accent);
+}
+
+@media (max-width: 640px) {
+  .top {
+    flex-wrap: wrap;
+    gap: var(--space-3) var(--space-4);
+  }
+
+  /* On phones the search bar gets its own full-width line under logo and cart. */
+  .top > form {
+    order: 3;
+    flex-basis: 100%;
+    max-width: none;
+  }
+}

@@ -1,49 +1,30 @@
-import { useEffect, useState } from 'react'
+import { createBrowserRouter } from 'react-router'
+import { Layout } from './components/layout/Layout'
+import { CartPage } from './pages/CartPage'
+import { CheckoutPage } from './pages/CheckoutPage'
+import { HomePage } from './pages/HomePage'
+import { LoginPage } from './pages/LoginPage'
+import { NotFoundPage } from './pages/NotFoundPage'
+import { OrdersPage } from './pages/OrdersPage'
+import { ProductPage } from './pages/ProductPage'
+import { RegisterPage } from './pages/RegisterPage'
+import { StorePage } from './pages/StorePage'
 
-const API_URL = import.meta.env.VITE_API_URL
-
-type HealthResponse = { status: string; database?: string }
-
-type HealthState =
-  | { kind: 'loading' }
-  | { kind: 'ok'; database: string }
-  | { kind: 'error'; message: string }
-
-function App() {
-  const [health, setHealth] = useState<HealthState>({ kind: 'loading' })
-
-  useEffect(() => {
-    const controller = new AbortController()
-
-    fetch(`${API_URL}/health`, { signal: controller.signal })
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        return res.json() as Promise<HealthResponse>
-      })
-      .then((data) => {
-        setHealth(
-          data.status === 'ok'
-            ? { kind: 'ok', database: data.database ?? 'unknown' }
-            : { kind: 'error', message: `unexpected status "${data.status}"` },
-        )
-      })
-      .catch((err: unknown) => {
-        if (controller.signal.aborted) return
-        setHealth({ kind: 'error', message: err instanceof Error ? err.message : String(err) })
-      })
-
-    return () => controller.abort()
-  }, [])
-
-  return (
-    <main>
-      <h1>Eneba Marketplace</h1>
-      <p>API: {API_URL}</p>
-      {health.kind === 'loading' && <p>Checking backend…</p>}
-      {health.kind === 'ok' && <p>Backend connected · database {health.database}</p>}
-      {health.kind === 'error' && <p>Backend unreachable: {health.message}</p>}
-    </main>
-  )
-}
-
-export default App
+// Every page renders inside <Layout>, so the header and footer are written once.
+// /checkout and /orders get a login guard when auth is built.
+export const router = createBrowserRouter([
+  {
+    element: <Layout />,
+    children: [
+      { path: '/', element: <HomePage /> },
+      { path: '/store', element: <StorePage /> },
+      { path: '/product/:slug', element: <ProductPage /> },
+      { path: '/cart', element: <CartPage /> },
+      { path: '/checkout', element: <CheckoutPage /> },
+      { path: '/login', element: <LoginPage /> },
+      { path: '/register', element: <RegisterPage /> },
+      { path: '/orders', element: <OrdersPage /> },
+      { path: '*', element: <NotFoundPage /> },
+    ],
+  },
+])

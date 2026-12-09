@@ -1,0 +1,18 @@
+.wrap {
+  padding: var(--space-12) 0;
+}
+
+.title {
+  font-size: var(--fs-2xl);
+  font-weight: var(--fw-bold);
+}
+
+.note {
+  margin-top: var(--space-2);
+  color: var(--color-text-muted);
+}
+
+.note a {
+  color: var(--color-accent);
+  text-decoration: underline;
+}
