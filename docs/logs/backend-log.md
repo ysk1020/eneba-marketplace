@@ -70,9 +70,9 @@ reaches the router, which would otherwise reply 405 because routes are registere
 
 | To | Status |
 |---|---|
-| Frontend (Vite dev server / Vercel) | `frontend/src/App.tsx` calls `GET /health` using `VITE_API_URL` (from `frontend/.env`); CORS allows `FRONTEND_ORIGIN`. Not yet tested in a browser |
+| Frontend (Vite dev server / Vercel) | `https://eneba-marketplace-hw.vercel.app` calls the API through `frontend/src/api/client.ts` using `VITE_API_URL`; CORS allows `FRONTEND_ORIGIN`. Tested in a browser on 2026-12-10 (see the "Production deploy fixed" entry) |
 | Postgres (Neon, used for both dev and prod) | Connected via pgx pool (`db.go`) to Neon project `lucky-field-23103570`, branch `production`, direct host. `/health` verified ok. Migrations and seed applied |
-| Render | not deployed yet |
+| Render | `https://eneba-marketplace-dfqu.onrender.com`, deployed from `main` (Root Directory `backend`). `FRONTEND_ORIGIN = https://eneba-marketplace-hw.vercel.app` |
 
 ### Dependencies
 
@@ -431,7 +431,7 @@ compares that string exactly with the page's origin (scheme + host + port). If t
 - **Page:** "Backend unreachable: Failed to fetch". JavaScript only gets a generic `TypeError`
   with no details.
 - **Console (F12):**
-  `Access to fetch at 'https://eneba-api.onrender.com/health' from origin 'https://<project>.vercel.app' has been blocked by CORS policy: The 'Access-Control-Allow-Origin' header has a value 'http://localhost:5173' that is not equal to the supplied origin.`
+  `Access to fetch at 'https://eneba-marketplace-dfqu.onrender.com/health' from origin 'https://eneba-marketplace-hw.vercel.app' has been blocked by CORS policy: The 'Access-Control-Allow-Origin' header has a value 'http://localhost:5173' that is not equal to the supplied origin.`
 - **Network tab:** the request shows as a CORS error, but the server did answer (200). Render's
   log shows a normal `GET /health` line. The backend worked; the browser refused to hand the
   response to the page.
@@ -704,3 +704,60 @@ card.
   `discount_percent: null`.
 - `go test` (3 tests: failed and empty blocks skipped in order; all failed → error; all empty
   → no error), `gofmt`, `go vet` and `go build` pass.
+
+### 2026-12-10 — Production deploy fixed (Vercel repo, CORS origin)
+
+After the frontend shell, homepage and store were pushed (`9f8dfc8`, `9732bab`, `74c5d32`), the
+deployed site still didn't work. There were two separate problems, and either one alone would
+break it.
+
+**URLs.**
+
+| Service | URL |
+|---|---|
+| Frontend (Vercel) | `https://eneba-marketplace-hw.vercel.app` |
+| Backend (Render) | `https://eneba-marketplace-dfqu.onrender.com` |
+
+The planned Render name `eneba-api` was already taken: `eneba-api.onrender.com` belongs to an
+unrelated app. `eneba-marketplace.vercel.app` is also someone else's project. Always use the URLs
+above.
+
+**1. Vercel was connected to the wrong repo.**
+- **Symptom:** the production URL kept serving the Phase 0 build (page title `frontend`, the
+  health-check page) after the push.
+- **Clue:** GitHub showed no deployments and no commit statuses for
+  `ysk1020/eneba-marketplace`. Vercel posts both when it builds a repo, so it wasn't watching
+  this one.
+- **Cause:** the Vercel project was linked to a repo named `eneba-marketplace-hw` instead of
+  `eneba-marketplace`. The project's name and domain (`eneba-marketplace-hw`) made the mix-up
+  easy to miss.
+- **Fix:** Vercel → project → Settings → Git: connect `ysk1020/eneba-marketplace`, with
+  production branch `main` and Root Directory `frontend`, then redeploy.
+
+**2. CORS: `FRONTEND_ORIGIN` didn't match the Vercel origin.**
+- **Symptom:** `curl -i -H "Origin: https://eneba-marketplace-hw.vercel.app" …/health` returned
+  `Access-Control-Allow-Origin: http://localhost:5173`, the step-1 value, so the browser would
+  block every response.
+- **Fix:** Render → Environment → `FRONTEND_ORIGIN = https://eneba-marketplace-hw.vercel.app`.
+- **Trailing slash:** the value must have no trailing slash. A browser's `Origin` header is
+  scheme + host only (`https://x.vercel.app`), and `withCORS` echoes `FRONTEND_ORIGIN`
+  unchanged, so `https://x.vercel.app/` fails the browser's exact string comparison.
+- `VITE_API_URL` on Vercel had the same trailing slash (`…onrender.com/`):
+  - The Phase 0 code built `${VITE_API_URL}/health`, giving `…onrender.com//health`.
+  - The new `api/client.ts` strips trailing slashes, so the value no longer matters there.
+  - It was set without the slash anyway, to match the rule above.
+- **Note:** `VITE_` variables are baked in at build time. Changing one on Vercel needs a redeploy
+  to take effect.
+
+**Checked on production**, 2026-12-10, in a real browser (Chrome driven by Playwright). The
+bundle's API URL is `https://eneba-marketplace-dfqu.onrender.com` with no trailing slash, and
+Render answers `Access-Control-Allow-Origin: https://eneba-marketplace-hw.vercel.app`. All 10
+checks passed:
+- **Health:** `/health` → `{"database":"ok","status":"ok"}`.
+- **Homepage:** the real blocks render: 3 banners, "Best sellers" (7), "Deals" (8).
+- **Store:** 40 products. Steam + Xbox, Europe, max €30, cheapest first → Red Dead Redemption 2,
+  then Hogwarts Legacy, the same as calling the API directly. Page 2 by price high → low starts
+  with Elden Ring.
+- **Search:** `cyberpnk` from the header → the 3 Cyberpunk 2077 listings, sorted by best match.
+- **Errors:** `min_price=50&max_price=10` shows the backend's 400 message. No other console
+  errors.
