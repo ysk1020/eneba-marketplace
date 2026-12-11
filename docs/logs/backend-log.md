@@ -939,3 +939,12 @@ Details:
   would write a user and sell a seeded key on the live data. `requests.http` has the calls.
 - On 2026-12-10, psql couldn't reach Neon from the usual network: port 5432 was blocked, while
   443 worked. On a phone hotspot it works.
+
+**Checked on Render** after `75924b1` deployed (about 1 minute after the push):
+- With no token, `GET /me`, `GET /orders` and `GET /orders/1` all return
+  `401 {"error":"unauthorized"}` with `WWW-Authenticate: Bearer`.
+- A forged `alg: none` token on `/me` → 401.
+- The `OPTIONS /orders` preflight from the Vercel origin → 204. It allows
+  `Content-Type, Authorization, Idempotency-Key`, and the origin is
+  `https://eneba-marketplace-hw.vercel.app`.
+- `/health` → ok. The server started, so Render's `JWT_SECRET` is set and at least 32 bytes.
