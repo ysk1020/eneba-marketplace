@@ -13,7 +13,20 @@
       "PowerShell(neon --version)",
       "PowerShell(npm i -g neon@latest)",
       "PowerShell(neon login)",
-      "PowerShell(git -C .. status --short; \"--- unpushed commits:\"; git -C .. log --oneline origin/main..HEAD 2>$null; \"--- branch:\"; git -C .. branch --show-current)"
+      "PowerShell(git -C .. status --short; \"--- unpushed commits:\"; git -C .. log --oneline origin/main..HEAD 2>$null; \"--- branch:\"; git -C .. branch --show-current)",
+      "PowerShell(New-Item -ItemType Directory -Force docs/logs/sessions)",
+      "PowerShell(git mv docs/logs/02-db-and-deploy.md docs/logs/sessions/02-db-and-deploy.md)",
+      "WebFetch(domain:www.eneba.com)",
+      "Bash(git check-ignore *)",
+      "Bash(curl -s -m 5 localhost:8080/health)",
+      "Bash(curl -s -m 5 \"localhost:8080/homepage\")",
+      "Bash(curl -s -m 5 \"localhost:8080/products?page_size=2\")",
+      "Bash(netstat -ano)",
+      "Bash(tasklist //FI \"PID eq 5856\")",
+      "Bash(curl -s -m 70 https://eneba-api.onrender.com/health)",
+      "Bash(npx tsc *)",
+      "Bash(npm run *)",
+      "Bash(node check.mjs)"
     ]
   }
 }
