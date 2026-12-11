@@ -20,7 +20,8 @@ export type ApiState<T> = {
 
 // GETs `path` (null = don't fetch) and refetches whenever it changes. The
 // previous request is aborted, so a slow old response can't overwrite a newer one.
-export function useApi<T>(path: string | null): ApiState<T> {
+// `auth` sends the login token (🔒 endpoints such as /orders).
+export function useApi<T>(path: string | null, { auth = false }: { auth?: boolean } = {}): ApiState<T> {
   const [attempt, setAttempt] = useState(0)
   const [settled, setSettled] = useState<Settled<T> | null>(null)
   const [lastData, setLastData] = useState<T | undefined>(undefined)
@@ -34,7 +35,7 @@ export function useApi<T>(path: string | null): ApiState<T> {
     const controller = new AbortController()
     const slowTimer = setTimeout(() => setSlowKey(key), SLOW_AFTER_MS)
 
-    apiGet<T>(path, controller.signal)
+    apiGet<T>(path, { signal: controller.signal, auth })
       .then((data) => {
         if (controller.signal.aborted) return
         setSettled({ key, data })
@@ -51,7 +52,7 @@ export function useApi<T>(path: string | null): ApiState<T> {
       controller.abort()
       clearTimeout(slowTimer)
     }
-  }, [path, key])
+  }, [path, key, auth])
 
   const reload = useCallback(() => setAttempt((n) => n + 1), [])
 

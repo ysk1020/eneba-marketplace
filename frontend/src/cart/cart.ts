@@ -31,6 +31,14 @@ export function useCart(): CartContextValue {
 
 export const CART_STORAGE_KEY = 'keyshop.cart'
 
+// The backend accepts at most 10 keys of one offer per order (docs/api.md).
+export const MAX_PER_OFFER = 10
+
+// How many of an offer the cart may hold: the seller's stock, capped at 10.
+export function maxQuantity(keysLeft: number): number {
+  return Math.min(keysLeft, MAX_PER_OFFER)
+}
+
 // localStorage can hold anything (an old format, a hand edit), so keep only
 // entries that have the right shape instead of trusting it.
 export function parseStoredCart(raw: string | null): CartItem[] {

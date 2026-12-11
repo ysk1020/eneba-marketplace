@@ -1,5 +1,5 @@
-import { PagePlaceholder } from '../components/ui/PagePlaceholder'
+import { AuthForm } from './auth/AuthForm'
 
 export function RegisterPage() {
-  return <PagePlaceholder title="Create an account" />
+  return <AuthForm mode="register" />
 }

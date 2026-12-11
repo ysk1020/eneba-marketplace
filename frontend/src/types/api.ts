@@ -48,4 +48,30 @@ export type HomepageBlock =
 
 export type Homepage = { blocks: HomepageBlock[] }
 
+export type User = { id: number; email: string; created_at: string }
+
+export type AuthResponse = { token: string; user: User }
+
+export type OrderStatus = 'pending' | 'paid' | 'failed'
+
+// One item per key: buying 2 copies of an offer gives 2 items.
+export type OrderItem = {
+  id: number
+  offer_id: number
+  seller_name: string
+  price_cents: number
+  key_code: string | null
+  product: Pick<ProductCard, 'name' | 'slug' | 'platform' | 'region' | 'cover_image_url'>
+}
+
+export type Order = {
+  id: number
+  status: OrderStatus
+  total_cents: number
+  created_at: string
+  items: OrderItem[]
+}
+
+export type OrderList = { orders: Order[] }
+
 export type ApiErrorBody = { error: string }

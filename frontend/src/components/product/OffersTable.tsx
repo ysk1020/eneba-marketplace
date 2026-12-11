@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useCart } from '../../cart/cart'
+import { maxQuantity, useCart } from '../../cart/cart'
 import { formatCents } from '../../lib/money'
 import type { Offer, ProductDetail } from '../../types/api'
 import { Button } from '../ui/Button'
@@ -71,15 +71,15 @@ type RowProps = {
 function OfferRow({ offer, best, inCart, justAdded, onAdd }: RowProps) {
   const { seller, price_cents, compare_at_price_cents, keys_left } = offer
   const soldOut = keys_left === 0
-  // The cart can't hold more keys than the seller has.
-  const atCap = !soldOut && inCart >= keys_left
+  // The cart can't hold more keys than the seller has (or than one order allows).
+  const atCap = !soldOut && inCart >= maxQuantity(keys_left)
   const onDeal = compare_at_price_cents !== null && compare_at_price_cents > price_cents
   const discount = onDeal ? Math.round((1 - price_cents / compare_at_price_cents) * 100) : null
 
   let label = 'Add to cart'
   if (soldOut) label = 'Sold out'
   else if (justAdded) label = 'Added ✓'
-  else if (atCap) label = 'All keys in cart'
+  else if (atCap) label = inCart >= keys_left ? 'All keys in cart' : 'Max per order'
 
   return (
     <tr className={`${styles.row} ${soldOut ? styles.soldOut : ''} ${best ? styles.best : ''}`}>

@@ -1,0 +1,25 @@
+.notice {
+  padding: var(--space-3) var(--space-4);
+  border-left: 4px solid;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-deep);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+}
+
+.notice a {
+  color: var(--color-accent);
+  text-decoration: underline;
+}
+
+.error {
+  border-color: var(--color-danger);
+}
+
+.info {
+  border-color: var(--color-accent);
+}
+
+.success {
+  border-color: var(--color-success);
+}

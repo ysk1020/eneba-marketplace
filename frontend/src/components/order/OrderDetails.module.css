@@ -1,0 +1,141 @@
+.order {
+  border-radius: var(--radius-md);
+  background: var(--color-bg-deep);
+  overflow: hidden;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  background: var(--color-bg-darker);
+}
+
+.number {
+  font-size: var(--fs-md);
+  font-weight: var(--fw-bold);
+}
+
+.number a:hover {
+  color: var(--color-accent);
+}
+
+.date {
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+}
+
+.status {
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+  text-transform: uppercase;
+}
+
+.paid {
+  background: var(--color-success);
+  color: var(--color-bg-darkest);
+}
+
+.pending {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.failed {
+  background: var(--color-danger);
+  color: var(--color-bg-darkest);
+}
+
+.total {
+  margin-left: auto;
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+}
+
+.games {
+  display: grid;
+}
+
+.game {
+  display: grid;
+  grid-template-columns: 60px minmax(0, 1fr);
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+}
+
+.game + .game {
+  border-top: 1px solid var(--color-border);
+}
+
+/* Covers are 3:4, like everywhere else. */
+.cover {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-darkest);
+  color: var(--color-text-muted);
+  font-weight: var(--fw-bold);
+}
+
+.cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.gameInfo {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.gameName {
+  font-weight: var(--fw-bold);
+  overflow-wrap: anywhere;
+}
+
+.gameName:hover {
+  color: var(--color-accent);
+}
+
+.meta {
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+}
+
+.keys {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* Easy to read and select by hand: monospace, spaced out. */
+.code {
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  box-shadow: var(--input-shadow);
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--fs-md);
+  letter-spacing: 1px;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+
+.noKey {
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+}

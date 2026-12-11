@@ -65,8 +65,29 @@
   transition: color var(--transition);
 }
 
-.login:hover {
+.login:hover,
+.logout:hover {
   color: var(--color-accent);
+}
+
+/* Long addresses are cut with … (the full one is in the title tooltip). */
+.email {
+  max-width: 200px;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.logout {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+  transition: color var(--transition);
 }
 
 .categories {
@@ -106,5 +127,15 @@
     order: 3;
     flex-basis: 100%;
     max-width: none;
+  }
+
+  .email {
+    max-width: 110px;
+  }
+}
+
+@media (max-width: 400px) {
+  .email {
+    display: none;
   }
 }

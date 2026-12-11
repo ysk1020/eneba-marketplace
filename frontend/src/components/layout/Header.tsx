@@ -1,4 +1,5 @@
-import { Link, useLocation, useSearchParams } from 'react-router'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
+import { clearSession, loginPath, useSession } from '../../auth/session'
 import { useCart } from '../../cart/cart'
 import { PLATFORM_LABELS, PLATFORMS } from '../../lib/labels'
 import styles from './Header.module.css'
@@ -6,8 +7,17 @@ import { SearchBar } from './SearchBar'
 
 export function Header() {
   const { count } = useCart()
-  const { pathname } = useLocation()
+  const session = useSession()
+  const navigate = useNavigate()
+  const { pathname, search } = useLocation()
   const [searchParams] = useSearchParams()
+
+  // Leave a login-only page first, so its guard doesn't bounce to /login.
+  // The cart stays: it belongs to the browser, not the account.
+  function logout() {
+    const leave = pathname.startsWith('/orders') || pathname === '/checkout'
+    void Promise.resolve(leave ? navigate('/') : undefined).finally(clearSession)
+  }
 
   // On the store, the search box shows the current query. Using it as the key
   // resets the box whenever the URL's query changes (e.g. Back, or the × chip).
@@ -32,9 +42,23 @@ export function Header() {
               </span>
             )}
           </Link>
-          <Link to="/login" className={styles.login}>
-            Log in
-          </Link>
+          {session ? (
+            <>
+              <Link to="/orders" className={styles.login}>
+                Orders
+              </Link>
+              <span className={styles.email} title={session.user.email}>
+                {session.user.email}
+              </span>
+              <button type="button" className={styles.logout} onClick={logout}>
+                Log out
+              </button>
+            </>
+          ) : (
+            <Link to={pathname === '/login' || pathname === '/register' ? '/login' : loginPath(pathname + search)} className={styles.login}>
+              Log in
+            </Link>
+          )}
         </nav>
       </div>
 

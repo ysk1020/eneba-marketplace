@@ -1,5 +1,5 @@
-import { PagePlaceholder } from '../components/ui/PagePlaceholder'
+import { AuthForm } from './auth/AuthForm'
 
 export function LoginPage() {
-  return <PagePlaceholder title="Log in" />
+  return <AuthForm mode="login" />
 }
