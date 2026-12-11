@@ -9,11 +9,15 @@ The backend endpoints the frontend uses. Implementation details and test results
 - Production: the Render URL, which the frontend reads from `VITE_API_URL`
 
 **Rules that apply to every endpoint:**
-- **Methods:** all endpoints are `GET` and none need login yet. CORS allows only `FRONTEND_ORIGIN`.
+- **CORS** allows only `FRONTEND_ORIGIN`, with the `Authorization`, `Content-Type` and
+  `Idempotency-Key` request headers.
+- **Login:** endpoints marked 🔒 need `Authorization: Bearer <token>`. Without a valid token they
+  answer 401 `{"error":"unauthorized"}`. See [Auth](#auth).
+- **Request bodies** are JSON, at most 1 MB. Unknown fields are rejected with 400.
 - **Money is in integer cents:** `price_cents: 3204` means €32.04. Format it for display; never do
   float maths on it.
-- **Errors** always look like `{"error": "message"}`, with status 400, 404 or 500. A 503 comes only
-  from `/health`.
+- **Errors** always look like `{"error": "message"}`, with status 400, 401, 404, 409 or 500. A 503
+  comes only from `/health`. The message is written to be shown to the user.
 - **Cold starts:** on the free tier, the first request after about 15 idle minutes can take up to a
   minute while Render wakes up.
 
@@ -92,6 +96,109 @@ The product page.
   on the backend can't break the page.
 - **Banner links:** `product_slug` can be `null`, meaning the banner doesn't link anywhere.
 
+## Auth
+
+### `POST /auth/register`
+
+```json
+// request
+{ "email": "ana@example.com", "password": "at-least-8-chars" }
+// 201: the account is created and logged in
+{ "token": "eyJhbGciOi…", "user": { "id": 7, "email": "ana@example.com", "created_at": "2026-12-11T10:00:00Z" } }
+```
+
+- The email is trimmed and lowercased. It must be a plain address (`Ana <ana@x.com>` is rejected).
+- The password must be 8+ characters and at most 72 bytes.
+- **400**: invalid email or password, with a message saying which.
+- **409**: `{"error":"an account with this email already exists"}`.
+
+### `POST /auth/login`
+
+Same request body. **200** gives the same `{token, user}` shape as register.
+
+- **401** `{"error":"invalid email or password"}` for both an unknown email and a wrong password.
+  Show the message as is; don't try to say which one was wrong.
+
+### `GET /me` 🔒
+
+**200** `{ "id": 7, "email": "ana@example.com", "created_at": "…" }`. Use it on app load to check
+that a stored token still works.
+
+### The token: how the frontend should handle it
+
+- It's a JWT that is valid for **24 hours**. Treat it as an opaque string: don't decode it, and
+  don't build logic on what's inside.
+- **Store it in `localStorage`** and send it as `Authorization: Bearer <token>` on 🔒 requests.
+  - Why not a cookie: the frontend (`vercel.app`) and the API (`onrender.com`) are different
+    sites. A cookie between them must be `SameSite=None`, and browsers increasingly block such
+    cross-site cookies.
+  - The header is sent only when our code adds it, so there is no CSRF risk.
+  - The trade-off is XSS: a script injected into the page could read `localStorage`. React escapes
+    what it renders, so never use `dangerouslySetInnerHTML` with API data.
+- **Any 401 from a 🔒 endpoint** means the token is missing, expired or invalid: delete it and send
+  the user to login, then bring them back to where they were (e.g. checkout).
+- **Logout** just deletes the token. There's no server-side logout; the token stays valid until it
+  expires.
+
+## Orders
+
+### `POST /orders` 🔒 (checkout)
+
+Headers: `Authorization`, `Content-Type: application/json`, and **`Idempotency-Key`** (required,
+1–100 characters).
+
+```json
+// request: the cart, as offer ids and quantities. Prices are never sent; the server uses its own.
+{ "items": [ { "offer_id": 2, "quantity": 1 }, { "offer_id": 57, "quantity": 2 } ] }
+```
+
+**201** gives the created `Order` (shape below), already `paid` and with its keys.
+
+- **Idempotency-Key:** create a new random id (`crypto.randomUUID()`) **when the user starts a
+  checkout**, and reuse that same value if the request is retried (timeout, network error, double
+  click).
+  - A repeat with a key that already produced an order answers **200 with the same order** and
+    buys nothing.
+  - The key belongs to the user: two users can't collide.
+  - After a 409 nothing is stored, so the same key can be used to try again.
+- **Validation (400):** 1–20 lines, `offer_id` positive, `quantity` 1–10. A repeated `offer_id`
+  is merged, and the merged total is also capped at 10. An unknown offer → 400
+  `offer N does not exist`.
+- **409** `{"error":"not enough keys left for <product name>"}`: one line couldn't be filled.
+  **Nothing was bought**, not even the other lines. Show the message, send the user back to the
+  cart, and refresh the product so they see the new stock.
+- **Price:** the order uses the offer's price at the moment of checkout, which can differ from the
+  price stored in the cart. Show the `total_cents` from the response, not the cart's total.
+
+### `GET /orders` 🔒
+
+**200** `{ "orders": [Order] }`: the logged-in user's orders, newest first, each with its items and
+keys. There's no pagination yet.
+
+### `GET /orders/{id}` 🔒
+
+**200** gives one `Order`. **404** `{"error":"order not found"}` if it doesn't exist **or belongs to
+someone else**: the API never says which.
+
+### `Order`
+
+```json
+{ "id": 13, "status": "paid", "total_cents": 3204, "created_at": "2026-12-11T10:05:00Z",
+  "items": [
+    { "id": 18, "offer_id": 2, "seller_name": "NordicKeys", "price_cents": 3204,
+      "key_code": "XXXX-YYYY-ZZZZ",
+      "product": { "name": "Cyberpunk 2077", "slug": "cyberpunk-2077-steam-global",
+                   "platform": "steam", "region": "global", "cover_image_url": "https://…" } }
+  ] }
+```
+
+- **One item per key.** Buying 2 copies of an offer gives 2 items, each with its own `key_code`.
+  Group them by `offer_id` for display if you like.
+- `price_cents` is the price paid, which stays fixed even if the offer's price changes later.
+- `status` is always `paid` today (the payment is simulated). `pending` and `failed` are valid
+  values for when a real payment provider is added.
+- `key_code` is typed `string | null` for safety, but a paid order always has one.
+
 ## Shared `ProductCard`
 
 Used by the store, search and homepage.
@@ -133,10 +240,19 @@ type HomepageBlock =
   | { id: string; type: 'product_row'; title: string | null; products: ProductCard[] }
 type Homepage = { blocks: HomepageBlock[] }
 
+type User = { id: number; email: string; created_at: string }
+type AuthResponse = { token: string; user: User }
+type Credentials = { email: string; password: string }
+
+type CheckoutRequest = { items: { offer_id: number; quantity: number }[] }
+type OrderStatus = 'pending' | 'paid' | 'failed'
+type OrderItem = {
+  id: number; offer_id: number; seller_name: string; price_cents: number
+  key_code: string | null
+  product: { name: string; slug: string; platform: Platform; region: Region; cover_image_url: string | null }
+}
+type Order = { id: number; status: OrderStatus; total_cents: number; created_at: string; items: OrderItem[] }
+type OrderList = { orders: Order[] }
+
 type ApiError = { error: string }
 ```
-
-## Not built yet
-
-Auth (signup and login with JWT), checkout and order history. These will be `POST` endpoints
-added in the next backend phases.

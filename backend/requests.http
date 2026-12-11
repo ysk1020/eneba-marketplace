@@ -93,3 +93,85 @@ GET {{baseUrl}}/products/x'%20OR%20'1'='1
 
 ### Empty slug: rejected by Go's router before our handler -> plain-text 404
 GET {{baseUrl}}/products/
+
+# ---------------------------------------------------------------------------
+# Auth. Register once with your own email, then log in. "@name login" lets later
+# requests use {{login.response.body.token}}. Run "login" before the requests below.
+# These write to the database DATABASE_URL points at (Neon production).
+# ---------------------------------------------------------------------------
+
+@email = you@example.com
+@password = correct-horse-battery
+
+### Register -> 201 {token, user}; the same email again -> 409
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{ "email": "{{email}}", "password": "{{password}}" }
+
+### Login -> 200 {token, user}
+# @name login
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{ "email": "{{email}}", "password": "{{password}}" }
+
+### Login with a wrong password -> 401 "invalid email or password"
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{ "email": "{{email}}", "password": "wrong-password" }
+
+### 400: password shorter than 8 characters
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{ "email": "short@example.com", "password": "1234567" }
+
+### Me -> 200 {id, email, created_at}
+GET {{baseUrl}}/me
+Authorization: Bearer {{login.response.body.token}}
+
+### Me without a token -> 401
+GET {{baseUrl}}/me
+
+# ---------------------------------------------------------------------------
+# Checkout. Each send gets a new Idempotency-Key ({{$guid}}), so each one buys.
+# To see a retry return the same order (200), replace {{$guid}} with a fixed value
+# and send it twice. Offer 2 = NordicKeys, Cyberpunk 2077 (steam), 5 seeded keys.
+# ---------------------------------------------------------------------------
+
+### Checkout -> 201 order with keys (buys a real seeded key)
+# @name order
+POST {{baseUrl}}/orders
+Authorization: Bearer {{login.response.body.token}}
+Idempotency-Key: {{$guid}}
+Content-Type: application/json
+
+{ "items": [{ "offer_id": 2, "quantity": 1 }] }
+
+### Checkout a sold-out offer -> 409. Offer 1 = GameDrop, Cyberpunk 2077 (steam), 0 keys left
+POST {{baseUrl}}/orders
+Authorization: Bearer {{login.response.body.token}}
+Idempotency-Key: {{$guid}}
+Content-Type: application/json
+
+{ "items": [{ "offer_id": 1, "quantity": 1 }] }
+
+### 400: no Idempotency-Key header
+POST {{baseUrl}}/orders
+Authorization: Bearer {{login.response.body.token}}
+Content-Type: application/json
+
+{ "items": [{ "offer_id": 2, "quantity": 1 }] }
+
+### Order history -> 200 {orders: [...]}, newest first
+GET {{baseUrl}}/orders
+Authorization: Bearer {{login.response.body.token}}
+
+### One order (from the checkout above); another user's id -> 404
+GET {{baseUrl}}/orders/{{order.response.body.id}}
+Authorization: Bearer {{login.response.body.token}}
+
+### Orders without a token -> 401
+GET {{baseUrl}}/orders

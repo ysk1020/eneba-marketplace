@@ -13,21 +13,23 @@ package and call each other's functions directly, with no imports between them.
 | File | Status | Holds |
 |---|---|---|
 | `go.mod` | done | Module `github.com/ysk1020/eneba-marketplace/backend`, Go 1.27.4 |
-| `main.go` | working | Reads env vars, opens the DB pool, defines `app`, builds the middleware chain, starts the HTTP server |
+| `main.go` | working | Reads env vars (`DATABASE_URL` and `JWT_SECRET` required), opens the DB pool, defines `app`, builds the middleware chain, starts the HTTP server |
 | `db.go` | working | `openDB`: creates the pgx pool and pings it |
-| `routes.go` | working | Every route, plus `handleHealth` (pings the DB) |
-| `middleware.go` | working | `withCORS`, `withLogging` |
-| `respond.go` | working | `writeJSON`, `writeError` |
+| `routes.go` | working | Every route (protected ones wrapped in `requireAuth`), plus `handleHealth` (pings the DB) |
+| `middleware.go` | working | `withCORS`, `withLogging`, `requireAuth`, `userIDFrom` |
+| `respond.go` | working | `writeJSON`, `writeError`, `readJSON` (1 MB limit, unknown fields rejected) |
 | `.env.example` | done | Env vars with dummy values |
-| `models.go` | working | `ProductCard`, `ProductList`, `ProductDetail`, `Offer`, `Seller` |
+| `models.go` | working | `ProductCard`, `ProductList`, `ProductDetail`, `Offer`, `Seller`, `User`, `AuthResponse`, `Order`, `OrderItem` |
 | `products.go` | working | `GET /products` (filters, sort, pagination) and `GET /products/{slug}` (product page with offers) |
 | `requests.http` | working | Example calls for VS Code's REST Client extension |
 | `homepage.go` | working | `GET /homepage`: `buildHomepage` plus one builder per block (banners, best sellers, deals) |
 | `homepage_test.go` | working | Unit tests for block failure isolation (fake builders, no DB) |
-| `auth.go` | placeholder | Phase 2: signup, login, JWT |
+| `auth.go` | working | Register, login, `GET /me`, issuing and checking JWTs |
+| `auth_test.go` | working | No DB: `requireAuth` against good/bad/expired/forged tokens, CORS preflight, input rules |
 | `search.go` | placeholder | Phase 4: pg_trgm search |
-| `orders.go` | placeholder | Phase 5: checkout + order history |
-| `orders_test.go` | placeholder | Phase 5: concurrent checkout test |
+| `orders.go` | working | Checkout transaction (`POST /orders`), order history (`GET /orders`, `GET /orders/{id}`) |
+| `orders_test.go` | working | Needs `TEST_DATABASE_URL`: last-key race, idempotency race, other users' orders → 404 |
+| `migrations/0004_order_idempotency.sql` | applied on Neon | `orders.idempotency_key` + `UNIQUE (user_id, idempotency_key)` |
 | `migrations/0001_init.sql` | applied on Neon | All 8 tables from data-model.md |
 | `migrations/0002_search.sql` | applied on Neon | `pg_trgm` extension + trigram index on `products.name` |
 | `migrations/0003_search_aliases.sql` | applied on Neon | `products.search_aliases` + its trigram index |
@@ -41,6 +43,12 @@ package and call each other's functions directly, with no imports between them.
 | GET | `/products` | no | `app.handleListProducts` (products.go) | 200 `ProductList` (items, page, page_size, total, total_pages); 400 `{"error":…}` on bad input |
 | GET | `/products/{slug}` | no | `app.handleGetProduct` (products.go) | 200 `ProductDetail` with `offers`; 404 `{"error":"product not found"}` |
 | GET | `/homepage` | no | `app.handleHomepage` (homepage.go) | 200 `{"blocks":[…]}` in display order; 500 only if every block fails |
+| POST | `/auth/register` | no | `app.handleRegister` (auth.go) | 201 `{token, user}`; 400 bad email/password; 409 email taken |
+| POST | `/auth/login` | no | `app.handleLogin` (auth.go) | 200 `{token, user}`; 401 `invalid email or password` |
+| GET | `/me` | yes | `app.handleMe` (auth.go) | 200 `User`; 401 |
+| POST | `/orders` | yes | `app.handleCreateOrder` (orders.go) | 201 `Order`; 200 same order for a repeated `Idempotency-Key`; 400; 409 not enough keys |
+| GET | `/orders` | yes | `app.handleListOrders` (orders.go) | 200 `{"orders":[…]}`, own orders only, newest first |
+| GET | `/orders/{id}` | yes | `app.handleGetOrder` (orders.go) | 200 `Order`; 404 if missing or someone else's |
 
 ### How a request flows
 
@@ -50,9 +58,16 @@ browser
   → withCORS               middleware.go (answers OPTIONS preflight itself, sets CORS headers)
   → withLogging            middleware.go (logs method, path, duration)
   → ServeMux               routes.go    (matches "METHOD /path")
+  → requireAuth            middleware.go (protected routes only: 401, or user id into the context)
   → handler                routes.go / feature file
   → writeJSON / writeError respond.go
 ```
+
+`requireAuth` wraps single routes in `routes.go`, not the whole server, so public routes never
+run it. Each layer is a function that takes the next handler and returns a new one; a layer
+either answers itself (CORS preflight, 401) or calls `next.ServeHTTP`. `requireAuth` passes the
+user id on with `r.WithContext(context.WithValue(…))` under an unexported key type, and handlers
+read it with `userIDFrom(r.Context())`.
 
 CORS is the outer layer on purpose: the browser's OPTIONS preflight is answered before it
 reaches the router, which would otherwise reply 405 because routes are registered as `GET`/`POST`.
@@ -64,7 +79,8 @@ reaches the router, which would otherwise reply 405 because routes are registere
 | `PORT` | `8080` | main.go (Render sets this itself) | Phase 0 |
 | `FRONTEND_ORIGIN` | `http://localhost:5173` | withCORS (set to the Vercel URL in production) | Phase 0 |
 | `DATABASE_URL` | — (required, server exits without it) | main.go → `openDB` | Phase 1 |
-| `JWT_SECRET` | — | not used yet | Phase 2 |
+| `JWT_SECRET` | — (required, ≥ 32 bytes, server exits without it) | main.go → `issueToken` / `parseToken` (auth.go) | Phase 5 |
+| `TEST_DATABASE_URL` | — (tests skip without it) | `orders_test.go` only; a Neon test branch, never production | Phase 5 |
 
 ### Connections
 
@@ -79,9 +95,10 @@ reaches the router, which would otherwise reply 405 because routes are registere
 | Package | Version | Why |
 |---|---|---|
 | `github.com/jackc/pgx/v5` | v5.13.0 | Postgres driver + `pgxpool` connection pool |
+| `golang.org/x/crypto` | v0.61.0 | `bcrypt` for password hashes |
+| `github.com/golang-jwt/jwt/v5` | v5.4.0 | Signing and checking login tokens |
 
-The other entries in `go.mod`/`go.sum` are pgx's own dependencies. Planned:
-`golang.org/x/crypto/bcrypt` and `golang-jwt/jwt/v5` (Phase 2).
+The other entries in `go.mod`/`go.sum` are these packages' own dependencies.
 
 ### How to run
 
@@ -126,8 +143,12 @@ quotes before psql sees them, which makes the problem easy to miss.
 psql $env:DATABASE_URL -v ON_ERROR_STOP=1 -f migrations/0001_init.sql
 psql $env:DATABASE_URL -v ON_ERROR_STOP=1 -f migrations/0002_search.sql
 psql $env:DATABASE_URL -v ON_ERROR_STOP=1 -f migrations/0003_search_aliases.sql
+psql $env:DATABASE_URL -v ON_ERROR_STOP=1 -f migrations/0004_order_idempotency.sql
 psql $env:DATABASE_URL -v ON_ERROR_STOP=1 -f seed/seed.sql
 ```
+psql needs outbound port **5432**. Some networks block it (it happened on 2026-12-10: psql
+timed out while port 443 to the same host worked). Workarounds: another network, such as a
+phone hotspot, or paste the SQL into the Neon console's SQL editor, which runs over HTTPS.
 `ON_ERROR_STOP=1` makes psql stop at the first error and exit non-zero. Without it, psql keeps
 going after a failure and the error is easy to miss. Migrations run once each, in order;
 `seed.sql` can be re-run any time (it empties every table first).
@@ -146,6 +167,22 @@ Open http://localhost:8080/health → expect `{"database":"ok","status":"ok"}`.
 If something fails:
 - **The first request after a while is slow:** Neon's free tier suspends the compute after
   about 5 minutes idle and takes a moment to wake.
+- **`JWT_SECRET must be set and at least 32 bytes long`:** add it to `backend/.env` (the
+  generator command is in `.env.example`) and reload the file.
+
+**7. Tests**
+```
+go test ./...                                          # all; DB tests skip without TEST_DATABASE_URL
+go test -count=20 -v -run 'Checkout|OrdersOwnUserOnly' .   # the DB tests, 20 times each
+```
+- `TEST_DATABASE_URL` in `backend/.env` is a Neon **branch** (Branches → Create branch from
+  `production`, then its direct string). The tests create their own seller, product, offer, keys
+  and users with unique names, and delete them afterwards.
+- The tests refuse to run if `TEST_DATABASE_URL` equals `DATABASE_URL`.
+- The branch must have every migration. A branch made from `production` after a migration was
+  applied inherits it; a later migration has to be run on the branch too.
+- `-race` needs cgo and a C compiler (gcc). This Windows machine has none, so the tests run
+  without it. WSL Ubuntu has gcc but no Go.
 
 **Neon CLI (alternative to steps 1–2).** In the repo root, `neon init` (after `neon login`)
 links the project and writes its variables to `.env.local`:
@@ -761,3 +798,144 @@ checks passed:
 - **Search:** `cyberpnk` from the header → the 3 Cyberpunk 2077 listings, sorted by best match.
 - **Errors:** `min_price=50&max_price=10` shows the backend's 400 message. No other console
   errors.
+
+### 2026-12-11 — Phase 5: auth (register, login, JWT) and checkout
+
+Approach agreed before coding:
+- Register logs the user in.
+- Checkout has an idempotency key, unique per user.
+- The DB tests run on a Neon branch.
+- The frontend keeps the token in `localStorage`.
+
+Full endpoint contracts are in [../api.md](../api.md).
+
+**Auth (`auth.go`, `middleware.go`)**
+- **Register.**
+  - The email is trimmed, lowercased and must be a bare address. `mail.ParseAddress` alone
+    accepts `Name <a@b.c>`, so the parsed address must equal the input.
+  - Password: 8+ characters and ≤ 72 bytes (bcrypt ignores bytes past 72, and Go's bcrypt returns
+    an error past it). Hashed with bcrypt at the default cost (10).
+  - **No `SELECT` before the `INSERT`**: two simultaneous sign-ups could both pass it. The
+    `UNIQUE` on `users.email` decides, and Postgres error `23505` becomes the 409.
+- **Login.**
+  - Unknown email and wrong password give the same 401 text.
+  - An unknown email still runs one bcrypt compare against a dummy hash. Without it, that answer
+    comes back about 50 ms faster and gives away which emails exist.
+- **Token.**
+  - HS256 JWT with `sub` = user id, `iat`, and `exp` = 24h.
+  - Parsing pins the algorithm (`jwt.WithValidMethods(["HS256"])`), so an `"alg":"none"` token is
+    rejected, and requires `exp`.
+  - `JWT_SECRET` is required at startup and must be ≥ 32 bytes (HS256's key size).
+- **`requireAuth`.**
+  - Reads `Authorization: Bearer …` (scheme case-insensitive) and verifies the token.
+  - Every failure gets the same 401 `{"error":"unauthorized"}` with `WWW-Authenticate: Bearer`.
+  - On success it stores the user id in the request context under an unexported `ctxKey` type,
+    so no other package can collide with it.
+- **`/me`** reads the user from the database, so a token for a deleted user stops working.
+- **CORS** now also allows the `Idempotency-Key` request header. It has to stay the outer
+  layer: the browser's preflight for a request carrying `Authorization` has no token, and must not
+  reach `requireAuth`.
+
+**Checkout (`orders.go`)**, one transaction:
+1. `INSERT` the order as `pending`, with `ON CONFLICT (user_id, idempotency_key) DO NOTHING RETURNING id`.
+2. For each offer, sorted by id:
+   - Read the current price from `offers`, in cents.
+   - Claim keys:
+     ```sql
+     SELECT id FROM product_keys WHERE offer_id = $1 AND order_item_id IS NULL
+     ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED
+     ```
+   - Too few rows → return a 409 error, and the deferred `Rollback` undoes everything.
+3. For each key: insert an `order_items` row with `price_at_purchase`, then
+   `UPDATE product_keys SET order_item_id = … WHERE id = … AND order_item_id IS NULL`, checking
+   that exactly 1 row changed.
+4. Simulated payment: `status = 'paid'` and `total_amount` set.
+5. `COMMIT`. Then the order is read back with its keys, using the same query as the
+   order-history endpoints.
+
+Details:
+- **Input.** Lines are validated, repeated offers merged, and lines sorted by offer id. A fixed
+  locking order means two checkouts can't wait on each other in a cycle.
+- **Cents.** Money is computed in integer cents in Go. The database stores `numeric(10,2)`, so
+  values go in as `$n::numeric / 100` and come out as `(x * 100)::bigint`.
+- **Order history.** `loadOrders` makes 2 queries: the user's orders, then every item of those
+  orders, with product, seller and key, in one `= ANY($1)` query. Items are attached to their
+  order in Go. `WHERE user_id = $1` is the access check, and someone else's order id gives 404,
+  not 403.
+
+**Idempotency key (migration 0004)**
+- `orders.idempotency_key text` (nullable, so the seeded orders need none) and
+  `UNIQUE (user_id, idempotency_key)`. Postgres treats NULLs as distinct, so they don't clash.
+- The client sends `Idempotency-Key` (required, 1–100 characters) and creates one per checkout
+  attempt.
+- **Same key twice at once:** the second `INSERT … ON CONFLICT` waits until the first transaction
+  finishes.
+  - If the first commits, the second gets no row and returns that order with **200**.
+  - If the first rolled back (409), the second's insert succeeds and it tries the purchase again.
+- Not done: comparing the body of a repeated request with the first one. A reused key with a
+  different cart still returns the original order.
+
+**Why one transaction.**
+- **All or nothing.** An order writes 1 + 2N rows. A failure partway would otherwise leave keys
+  claimed by a stuck pending order.
+- **The lock lasts.** `FOR UPDATE` holds its lock only until the transaction ends. In autocommit
+  mode it would be released before the `UPDATE` that claims the key.
+- **A 409 leaves no trace.** The pending order is rolled back too.
+
+**`SKIP LOCKED` vs plain `FOR UPDATE`.** Example: 2 unsold keys, 2 buyers.
+- **Plain `FOR UPDATE`:** both pick key #1, and B waits.
+  - When A commits, Postgres re-checks B's `WHERE` on that row (READ COMMITTED), drops it, and
+    because of `LIMIT` returns 0 rows: a false "sold out" while key #2 was free.
+  - It's still never a double sale, but buyers queue behind each other.
+- **`SKIP LOCKED`:** B skips the locked row and takes key #2 immediately.
+  - Cost: a key held by a transaction that later rolls back is skipped too, so on the very last
+    key B may get a 409 that a retry would win.
+- **On a single key both give one winner.** Plain `FOR UPDATE` makes the loser wait for the
+  winner's commit; `SKIP LOCKED` answers it straight away.
+
+**If the server crashes mid-checkout.**
+- **Before `COMMIT`:** the connection drops, Postgres aborts the transaction and releases the
+  locks, and nothing is written. If the client disconnects, `r.Context()` is cancelled, which
+  rolls back too.
+- **After `COMMIT`, before the response arrives:** the order is paid, but the client doesn't know.
+  Retrying with the same `Idempotency-Key` returns that order instead of buying again. This is the
+  case the key exists for.
+- **Postgres itself crashing:** its write-ahead log makes a commit all-or-nothing.
+- **With a real payment provider** the single transaction doesn't work, because a transaction
+  can't be held open during an external API call. It would need:
+  1. Commit `pending` with the keys reserved.
+  2. Call the provider.
+  3. A second transaction to set `paid`, or `failed` and release the keys.
+  4. A cleanup job that releases keys from orders left `pending` too long.
+
+**Tests**
+- `auth_test.go` (no database):
+  - `requireAuth` with valid, lower-case scheme, missing, wrong scheme, empty, garbage, expired,
+    other-secret and `alg: none` tokens.
+  - The CORS preflight on `/orders` gets 204, not 401.
+  - Email, password and cart-line rules.
+- `orders_test.go`, on the Neon test branch:
+  - Each test creates its own seller, product, offer, keys and users, and deletes them afterwards.
+  - Requests go over real HTTP (`httptest.NewServer(a.routes())`) with real JWTs, so the router
+    and `requireAuth` are tested too.
+  - Goroutines wait on one channel and are released together.
+
+  | Test | Setup | Asserts |
+  |---|---|---|
+  | `TestCheckoutLastKeyConcurrent` | 1 key, 2 users check out at once | exactly one 201 and one 409; the winner's order is `paid`, total 999, holds the key; in the DB the key belongs to the winner's order; only 1 order exists (the loser's pending order was rolled back) |
+  | `TestCheckoutIdempotencyKeyConcurrent` | 2 keys, 1 user sends the same key twice at once | one 201 + one 200 with the same order id; 1 key sold; a later retry → 200, same order |
+  | `TestOrdersOwnUserOnly` | user A buys | A's `GET /orders/{id}` → 200; B's → 404; B's `GET /orders` → `{"orders":[]}` |
+
+**Checked**
+- `go test -count=20 -v -run 'Checkout|OrdersOwnUserOnly' .` → **all 3 DB tests passed 20/20**
+  (234 s, because every request crosses to Neon in Frankfurt). Afterwards the branch has 0
+  leftover test users, sellers or products.
+- `go test ./...`, `gofmt -l` (clean), `go vet` and `go build` pass.
+- Migration 0004 applied on production (`orders_user_idempotency_key` present) before the test
+  branch was created, so the branch has it too.
+- **Not run: `-race`.** It needs cgo and a C compiler, and this Windows machine has none. The
+  tests' shared state is limited to one slot per goroutine, written before `wg.Wait()`.
+- **Not done: a manual run of the new endpoints against production.** Register and checkout
+  would write a user and sell a seeded key on the live data. `requests.http` has the calls.
+- On 2026-12-10, psql couldn't reach Neon from the usual network: port 5432 was blocked, while
+  443 worked. On a phone hotspot it works.

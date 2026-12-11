@@ -13,6 +13,16 @@ func (a *app) routes() *http.ServeMux {
 	mux.HandleFunc("GET /products", a.handleListProducts)
 	mux.HandleFunc("GET /products/{slug}", a.handleGetProduct)
 	mux.HandleFunc("GET /homepage", a.handleHomepage)
+
+	mux.HandleFunc("POST /auth/register", a.handleRegister)
+	mux.HandleFunc("POST /auth/login", a.handleLogin)
+
+	// Protected: requireAuth runs after the router, only on these routes. It answers
+	// 401 itself, or passes the request on with the user id in its context.
+	mux.Handle("GET /me", a.requireAuth(a.handleMe))
+	mux.Handle("POST /orders", a.requireAuth(a.handleCreateOrder))
+	mux.Handle("GET /orders", a.requireAuth(a.handleListOrders))
+	mux.Handle("GET /orders/{id}", a.requireAuth(a.handleGetOrder))
 	return mux
 }
 
