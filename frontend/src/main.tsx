@@ -9,11 +9,13 @@ import './styles/global.css'
 
 // A 401 from any 🔒 request: go to login (and back here afterwards), then drop
 // the session. Navigating first means the page that needed the login has
-// already left, so its own redirect can't race this one.
+// already left, so its own redirect can't race this one. flushSync makes the
+// router render login before the (synchronous) session update, instead of in a
+// transition that the session update would overtake.
 setUnauthorizedHandler(() => {
   const { pathname, search } = router.state.location
   const target = pathname === '/login' ? `${pathname}${search}` : `${loginPath(pathname + search)}&expired=1`
-  void router.navigate(target, { replace: true }).finally(clearSession)
+  void router.navigate(target, { replace: true, flushSync: true }).finally(clearSession)
 })
 
 createRoot(document.getElementById('root')!).render(

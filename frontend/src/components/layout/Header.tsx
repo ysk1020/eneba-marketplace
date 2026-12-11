@@ -13,10 +13,12 @@ export function Header() {
   const [searchParams] = useSearchParams()
 
   // Leave a login-only page first, so its guard doesn't bounce to /login.
+  // flushSync: the router renders navigations in a transition, which the
+  // (synchronous) session update would overtake; this renders `/` first.
   // The cart stays: it belongs to the browser, not the account.
   function logout() {
     const leave = pathname.startsWith('/orders') || pathname === '/checkout'
-    void Promise.resolve(leave ? navigate('/') : undefined).finally(clearSession)
+    void Promise.resolve(leave ? navigate('/', { flushSync: true }) : undefined).finally(clearSession)
   }
 
   // On the store, the search box shows the current query. Using it as the key
