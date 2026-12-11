@@ -1,5 +1,9 @@
 -- Refill stock for the demo: every offer with fewer than 5 unsold keys gets 10 new ones.
 --
+-- Offer 1 (Cyberpunk 2077 Steam, GameDrop) is left sold out on purpose: it's where
+-- reviewers see sold-out handling (disabled row, "Best price" moving to the next
+-- seller, the store card showing the next cheapest price).
+--
 -- Not a migration: run it by hand (e.g. in the Neon SQL editor) whenever testing or
 -- reviewers have bought an offer low. Safe to run again: offers that already have
 -- 5+ unsold keys are skipped, so a second run right after the first adds nothing.
@@ -14,6 +18,7 @@ WITH low_stock AS (
     SELECT o.id AS offer_id
     FROM offers o
     LEFT JOIN product_keys k ON k.offer_id = o.id AND k.order_item_id IS NULL
+    WHERE o.id <> 1 -- the sold-out demo offer, see above
     GROUP BY o.id
     HAVING count(k.id) < 5
 ),
